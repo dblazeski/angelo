@@ -5670,6 +5670,14 @@ msgstr "Одобрения"
 msgid "Approve"
 msgstr "Одобрить"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "Одобрить всё"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "Одобрять все вызовы агента в этом чате, включая скрипты, изменения файлов и платное использование. Отключается при перезапуске."
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

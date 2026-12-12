@@ -5,7 +5,7 @@
 import math
 import re
 
-from .chat_settings import EFFORTS, chat_effort
+from .chat_settings import APPROVALS, EFFORTS, chat_effort
 from .ui_text import iface_, n_
 
 MODEL_ROW = 29
@@ -244,7 +244,8 @@ def popup_layout(kind, width, height, anchor, model_count=0, scroll=0, busy=Fals
               "whole": needed is None or popup_height >= needed - 0.5}
     if kind in ("models", "approval"):
         _picker_list(output, row_heights, footer_height, scroll, search=kind == "models" and search,
-                     heading=heading, footer_least=footer_least)
+                     heading=heading, footer_least=footer_least,
+                     whole_rows=(tuple(APPROVALS).index("APPROVE_ALL"),) if kind == "approval" else ())
     elif kind == "controls":
         _scroll_list(output, (x + 1, y + 1, popup_w - 2, max(0, popup_height - 2)), desired - 2, scroll)
         top = y + popup_height + output["scroll"]
@@ -260,7 +261,7 @@ def _scroll_list(layout, area, content, scroll):
                   max_scroll=maximum, scroll=max(0, min(scroll, maximum)))
 
 
-def _picker_list(layout, heights, footer, scroll, *, search, heading, footer_least):
+def _picker_list(layout, heights, footer, scroll, *, search, heading, footer_least, whole_rows=()):
     """Give up pinned chrome before it takes the last whole choice out of the viewport."""
     x, y, w, h = layout["rect"]
     inner = max(0, h - 2 * PICKER_INSET)
@@ -277,7 +278,7 @@ def _picker_list(layout, heights, footer, scroll, *, search, heading, footer_lea
     # At the last step, even search may scroll. A dense row can give up its subtitle if the entire viewport is short.
     leading = search_slot if not keep_search else 0
     offsets, total = [], leading
-    heights = [min(height, inner) for height in heights]
+    heights = [height if index in whole_rows else min(height, inner) for index, height in enumerate(heights)]
     for height in heights:
         offsets.append(total)
         total += height

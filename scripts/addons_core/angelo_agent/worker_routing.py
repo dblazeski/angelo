@@ -215,7 +215,10 @@ def bind(controller, worker, worker_id, again=False):
     controller.document_invalid = False
     controller.document = None
     controller.set_document(executor.document_key)
-    from . import parallel_sessions
+    from . import approval_modes, parallel_sessions, worker_trust
+    lead = worker_trust.lead_of(controller)
+    if not again and lead is not None:
+        approval_modes.inherit_all(controller, lead)
     parallel_sessions.bound(controller, executor)   # Its live scene and its tile on the session rail.
     return executor
 
@@ -246,7 +249,8 @@ def unbind(controller, reason, parked=False):
     controller.remote_executor = None   # It stays a worker chat (REGISTRY): ended_worker refuses its calls now.
     controller.checkpoint_factory = None
     controller.document_invalid = True
-    from . import parallel_sessions
+    from . import approval_modes, parallel_sessions
+    approval_modes.end(controller)
     if not parked:
         parallel_sessions.unbound(controller)   # The tile stays on its last saved part, marked ended.
     from . import worker_dispatch

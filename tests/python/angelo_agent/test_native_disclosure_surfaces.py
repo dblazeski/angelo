@@ -275,7 +275,7 @@ class FlowChatTests(unittest.TestCase):
         flow, assets = flows.hero_flow(), flows.library()
         review = flows.FakeReview(flow, flows.plan(flow, flows.evaluate(flow, flows.LibraryIndex(assets),
                                                                         catalog=flows.catalog)))
-        self.call = SimpleNamespace(id="call", name="angelo_flow_run", precondition=review, approval=True,
+        self.call = SimpleNamespace(id="call", chat_id="flow-chat", name="angelo_flow_run", precondition=review, approval=True,
                                     arguments={"flow": "Hero", "expected_revision": None, "scope": "ALL"},
                                     usage_label="Fixture")
 
@@ -295,12 +295,14 @@ class FlowChatTests(unittest.TestCase):
     def test_run_only_while_the_whole_card_is_in_the_band(self):
         ops, height = self.layout(600, band=(0, 2000))
         self.assertIn("approve", {op[2] for op in ops if op[0] == "hit"})
+        self.assertIn("approval_all", {op[2] for op in ops if op[0] == "hit"})
         self.assertTrue(disclosure_gate.DISCLOSED["flow_run_chat"])
         for band in ((0, 700), (750, 2000)):   # Its top scrolled above the band, its warning under the composer.
             with self.subTest(band=band):
                 ops, _ = self.layout(600, band=band)
                 hits = {(op[2], op[3]) for op in ops if op[0] == "hit"}
                 self.assertNotIn("approve", {hit[0] for hit in hits})
+                self.assertNotIn("approval_all", {hit[0] for hit in hits})
                 self.assertIn(("disabled", "Scroll, or make the chat taller, until this whole card shows to run it"), hits)
                 self.assertIn("decline", {hit[0] for hit in hits})
                 self.assertFalse(disclosure_gate.DISCLOSED["flow_run_chat"])

@@ -5670,6 +5670,14 @@ msgstr "Phê duyệt"
 msgid "Approve"
 msgstr "Phê duyệt"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "Phê duyệt tất cả"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "Phê duyệt mọi lệnh gọi của tác nhân trong cuộc trò chuyện này, bao gồm tập lệnh, thay đổi tệp và mức sử dụng trả phí. Tắt khi khởi động lại."
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

@@ -767,9 +767,10 @@ Generation and library
 ----------------------
 
 Image endpoints: OpenAI Images generations/edits (Flare/Sunburst), Gemini
-Interactions (Nano Banana 2.1/2/Pro), and Seedream 5.0 Pro. 3D: Tripo v3 P2 and H3.1,
+Interactions (Nano Banana 2.1/2/Pro), and Seedream 5.0 Pro. 3D: Tripo v3 P2, H3.5 Preview and H3.1,
 Meshy 7/7.1, and on the fal connection TRELLIS 2 and Hunyuan 3D v3.6 (`fal's 3D models`_). Tripo H3.1 uses the documented v3 wire ID ``v3.1-20260211``;
 ``tripo-v3.1`` was a legacy/v2 alias, not the new endpoint's model identifier.
+Tripo H3.5 Preview sends ``v3.5-20261108`` for text or one image, with up to 2,000,000 triangles at standard quality.
 Controls are capability-scoped: OpenAI quality/background/custom size, Gemini
 aspect/resolution, and 3D triangle target/polycount/textures. Unsupported controls
 are not sent as invented flags. No prices are fabricated.

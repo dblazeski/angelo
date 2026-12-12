@@ -30,7 +30,7 @@ def maybe_taken(error):
 def narrows(before, after):
     """Whether ``after`` withdraws anything ``before`` granted (a replaced script nonce withdraws the old token)."""
     return (before.get("auto") is True and after.get("auto") is not True) or any(
-        before.get(kind) and after.get(kind) != before[kind] for kind in ("scripts", "always_allow"))
+        before.get(kind) and after.get(kind) != before[kind] for kind in ("scripts", "always_allow", "approve_all"))
 
 
 class Send:

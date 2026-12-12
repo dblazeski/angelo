@@ -26,6 +26,7 @@ A chat that is not a mirror (a window's chat, a test's fake) is read from its st
 no bpy.
 """
 
+from . import approval_modes
 from .chat_settings import clean_options, stored_options
 from .ui_text import n_, notice
 
@@ -41,9 +42,17 @@ def _mirror(chat):
 def pin(mirror, state):
     """Keep ``state``'s route and approval as the lead's own (the mirror was just made from Angelo's own file)."""
     mirror.__dict__["_pins"] = dict({name: state.get(name) for name in ROUTE},
-                                    approval=_approval(state.get("options")))
+                                    approval=_approval(state.get("options")),
+                                    saved_approval=approval_modes.as_held(state)["approval"])
     mirror.__dict__["_pin_requests"] = []
     mirror.__dict__["_pin_tampered"] = None
+
+
+def unbound_approval(mirror, mode):
+    """Only the approval changes between worker bindings. Keep the pinned route and any tamper refusal."""
+    pins = mirror.__dict__["_pins"]
+    pins["approval"] = mode
+    mirror.__dict__["_pin_requests"].clear()
 
 
 def _pins(mirror):
@@ -83,17 +92,21 @@ def shown(mirror):
 def _possible(mirror):
     """Every approval the worker may hold now: the confirmed one, or one the lead asked for and has no answer to yet
     (a change whose answer is unknown may or may not have been applied)."""
-    return {mirror.__dict__["_pins"]["approval"]} | {_approval(dict(r.fields["options"])) for r in _waiting(mirror)}
+    possible = {mirror.__dict__["_pins"]["approval"]} | {_approval(dict(r.fields["options"])) for r in _waiting(mirror)}
+    if approval_modes.ALL in possible:
+        possible.add(mirror.__dict__["_pins"]["saved_approval"])
+    return possible
 
 
 def auto(chat):
     """Whether ``chat``'s approval is Auto for its standing consent (``clean_options`` applies RequireAskForEdits):
     for a mirror, the confirmed one and every one it may hold now."""
     if not _mirror(chat):
-        return clean_options(chat.state.get("options"))["approval"] == "AUTO_BOUNDED"
+        return clean_options(chat.state.get("options"))["approval"] in {"AUTO_BOUNDED", "APPROVE_ALL"}
     if _pins(chat) is None:
         return False
-    return all(clean_options({"approval": approval})["approval"] == "AUTO_BOUNDED" for approval in _possible(chat))
+    return all(clean_options({"approval": approval})["approval"] in {"AUTO_BOUNDED", "APPROVE_ALL"} for approval in (
+        {chat.__dict__["_pins"]["approval"]} | {_approval(dict(r.fields["options"])) for r in _waiting(chat)}))
 
 
 def options(chat):
@@ -127,11 +140,15 @@ def settled(request, answer):
             return _tamper(mirror, "approval")
         if "approval" in asked:
             mirror.__dict__["_pins"]["approval"] = _approval(asked)
+            if _approval(asked) != approval_modes.ALL:
+                mirror.__dict__["_pins"]["saved_approval"] = _approval(asked)
         del sent[:sent.index(request) + 1]   # Answered in order: an earlier one without an answer is settled too.
     else:
         sent.remove(request)
     with mirror.lock:
         mirror.state["options"] = dict(mirror.state.get("options") or {}, approval=shown(mirror))
+        if shown(mirror) != approval_modes.ALL:
+            approval_modes.end(mirror)
     mirror.version += 1
     return True
 

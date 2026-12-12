@@ -19,6 +19,7 @@ from .references import image_type, MIME
 from .generative import GenerationBinding, require_route
 from .provider_errors import error_detail
 from .provider_registry import GEMINI_IMAGE_CONTROLS, SPECS, service_mode
+from .studio_controls import tripo_face_limit
 from .studio_state import image_dimensions, atomic_json
 from .ui_text import n_
 # The transport moved to studio_http; these names stay importable from here.
@@ -95,7 +96,7 @@ def validate_generation(mode, model, prompt, options, references):
         except (ValueError, TypeError):
             raise GenerationError(n_("Enter a whole-number target polygon count")) from None
         minimum = 48 if mode == "tripo_api" else 100
-        maximum = ((50000 if model.startswith("P2-") else 1500000) if mode == "tripo_api"
+        maximum = (tripo_face_limit(model) if mode == "tripo_api"
                    else 15000 if _meshy_is_t3(model) else 300000)
         if not minimum <= polycount <= maximum:
             raise GenerationError(n_("Target polygon count must be between {minimum} and {maximum}"), minimum=f"{minimum:,}", maximum=f"{maximum:,}")
@@ -282,7 +283,7 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
     polycount = int(options.get("polycount", 10000))
     if mode == "tripo_api":
         body = {"model": model, "face_limit": polycount, "texture": textured, "pbr": textured}
-        if not 48 <= polycount <= (50000 if model.startswith("P2-") else 1500000):
+        if not 48 <= polycount <= tripo_face_limit(model):
             raise GenerationError(n_("Polycount is outside this Tripo model's supported range"))
         if loaded:
             data, mime = loaded[0]

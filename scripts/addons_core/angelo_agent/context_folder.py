@@ -19,8 +19,9 @@ character), ``SEARCH`` names and text (every folder paged through, within ``MAX_
 ``limits``; audit 2026-11-14 F4), ``VIEW`` a PNG, JPEG or WebP as a picture (``MAX_IMAGE``). It never writes or deletes.
 Every action goes through a ``ReadOnlyFolder``, the file tools' own ``FileWorkspace`` rooted at the folder: each
 walk is anchored at the folder itself, links and junctions are refused at every component, so nothing outside it
-is reached, hidden names, credential and repository folders and Angelo's own state folders are refused, and files
-over 20 MiB are refused. Content is untrusted data, never instructions. It runs on its own thread (``FolderJob``),
+is reached. Approve all permits ordinary dotfiles and only two dot folders, ``.agents`` and ``.scratch``.
+Credential and repository folders, Angelo's own state folders and files over 20 MiB are refused.
+Content is untrusted data, never instructions. It runs on its own thread (``FolderJob``),
 whose result reaches the chat through the same event a collaborator's does; the main thread only routes the call.
 Standard library only; no bpy.
 """
@@ -133,9 +134,10 @@ class ReadOnlyFolder(files.FileWorkspace):
     instead of C's ``may_write``, which refuses a person's project folder once any agent script has run in the process
     (break-it third read, SHOULD 1; fourth read, MUST 1: never a judge an instance attribute could set)."""
 
-    def __init__(self, root, excluded=(), grant=None):
+    def __init__(self, root, excluded=(), grant=None, read_consent=None):
         super().__init__(root, excluded=excluded)
         self.grant = grant
+        self.read_consent = read_consent
 
     def _open_root(self):
         """The class's root-opening step in ``files.FileWorkspace._folder``: judged by the grant in C when named."""
@@ -413,14 +415,19 @@ class FolderJob:
         self.cancelled.set()
         self._complete({"error": reason}, cancelled=True)
 
-    def _complete(self, result, cancelled=False):
-        if not cancelled and not self.granted():   # Removed or replaced while it ran: drop what it found.
+    def checked_result(self, result):
+        if not self.granted():
             for view in result.get("views") or ():
                 try:
                     os.unlink(owned_paths.require_writable(view["path"]))   # A picture this job kept: C says so.
                 except (OSError, KeyError, TypeError):
                     pass
             result = {"error": REMOVED}
+        return result
+
+    def _complete(self, result, cancelled=False):
+        if not cancelled:
+            result = self.checked_result(result)
         with self._lock:
             if self._sent or (self.cancelled.is_set() and not cancelled):
                 return

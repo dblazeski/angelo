@@ -21,7 +21,7 @@ from .flow_tool_spec import FLOW_NAMES, FLOW_USAGE
 from .studio_agent import StudioPending
 from .tool_specs import ASKS_THOUGH_READ_ONLY, READ_ONLY_TOOLS, FILE_TOOLS, RIG_IMAGE_TOOLS, validate_call
 from .chat_settings import clean_options, request_effort, selected_model, stored_options
-from . import chat_workspace, markup_store
+from . import approval_modes, chat_workspace, markup_store
 from .references import ReferenceStore
 from .files import FileWorkspace
 from .checkpoints import CheckpointStore
@@ -307,6 +307,12 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
             if metrics:
                 metrics.add(phase, max(0, time.monotonic() - started) * 1000)
 
+    def file_workspace(self, call):
+        if (call.name in {"angelo_list_files", "angelo_read_file"} and isinstance(self.files, FileWorkspace)
+                and (consent := approval_modes.token(self)) is not None):
+            return self.files.reader(lambda: approval_modes.token(self) == consent)
+        return self.files
+
     def _precondition(self, call, executor):
         if call.metrics:
             call.metrics.count("precondition_checks")
@@ -314,7 +320,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
             return self._measure(call.metrics, "precondition_ms", lambda: self._recipe_precondition(call, executor))
         def bind():  # A rebound or camera-fixed program (program_camera): its camera read counts toward precondition_ms.
             arguments = program_camera.staged_program(call, executor, self.emit)
-            return (self.files.precondition(call.name, arguments) if call.name in FILE_TOOLS
+            return (self.file_workspace(call).precondition(call.name, arguments) if call.name in FILE_TOOLS
                     else context_folder_write.precondition(self, call) if call.name == context_folder_write.TOOL
                     else executor.precondition(call.name, arguments))
         return self._measure(call.metrics, "precondition_ms", bind)
@@ -1131,6 +1137,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
     def new_chat(self, document):
         if self.busy:
             raise RuntimeError("Stop the current turn before starting a new chat")
+        approval_modes.end(self)
         if self.provider:
             threading.Thread(target=self.provider.close, daemon=True).start()
         self.cancel_tools("The chat changed; staged edits were discarded")
@@ -1691,8 +1698,10 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
                     if call.name == attachment_file.TOOL:
                         attachment_folder.finish(self, call, data["result"])
                     else:
-                        self.delegate_jobs.pop(call.id, None)
-                        self.finish_tool(call, data["result"])
+                        job = self.delegate_jobs.pop(call.id, None)
+                        from .context_folder import FolderJob
+                        result = job.checked_result(data["result"]) if isinstance(job, FolderJob) else data["result"]
+                        self.finish_tool(call, result)
                 continue
             if kind == "message":
                 message = ui_text.attach_recipe({"role": data["role"], "text": self.redact(data["text"])}, data, self.redact)
@@ -2050,8 +2059,8 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
                 or not self.tools.empty() or (
             any(merge_hold.resumable(self, call) or edit_tool_hold.resumable(self, call)
                 or call.approval and not call.executing and not getattr(call, "folder_executor", None)
-                and not call.recovery_review and not call.merge_waits
-                and (self._automatic_script(call) or self._auto_bounded(call)) for call in list(self.pending.values()))))
+                and (not call.recovery_review or self.approve_all) and not call.merge_waits
+                and (self.approve_all or self._automatic_script(call) or self._auto_bounded(call)) for call in list(self.pending.values()))))
 
     def _auto_bounded(self, call, mode=None):
         """Auto runs this bounded edit without a card: its rule's reason code is None (``auto_reasons``, whose codes
@@ -2080,6 +2089,12 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
 
     def _tool_available(self, call, document):
         if self.pending.get(call.id) is not call or self.expire_tool(call) or self._end_closed_delivery(call):
+            return False
+        from .worker_consent import revocable
+        if (revocable(call) or pending_delivery.deferred_import(call) and not call.mutation_started) \
+                and (refusal := approval_modes.start_refusal(self, call)):
+            call.revoked = refusal
+            self.expire_tool(call)
             return False
         if (call.document != document or self.document_invalid or not self.busy or self.cancelled
                 or call.epoch != self._epoch or call.generation != self._request_generation or self._closing):
@@ -2129,19 +2144,19 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
         for call in list(self.pending.values()):
             if budget.exhausted:
                 return
+            all_token = approval_modes.token(self) if self.approve_all else None
             if expired(self, call) or call.revoked:
                 budget.admissions += 1
                 self.expire_tool(call)
             elif merge_hold.resume(self, call, document, apply_mutation, budget) or edit_tool_hold.resume(self, call, executor, document, apply_mutation, budget):   # Stopped at its run.
                 return
             elif (call.approval and not call.executing and not getattr(call, "folder_executor", None)
-                  and not call.recovery_review and not call.merge_waits and apply_mutation
-                  and (self._automatic_script(call) or self._auto_bounded(call))):
+                  and (not call.recovery_review or all_token) and not call.merge_waits and apply_mutation
+                  and (all_token or self._automatic_script(call) or self._auto_bounded(call))):
                 budget.admissions += 1
                 if not self._tool_available(call, document):
                     continue
-                call.automatic, call.consent_kind = True, self.script_consent_kind(call) or ""
-                if self._approve_automatically(call, executor, document):
+                if self._approve_automatically(call, executor, document, approval_consent=all_token):
                     self._pump_native_jobs(executor, document, budget, commit_mutation)
                 else:
                     budget.executions += 1
@@ -2178,10 +2193,13 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
                     call.usage_label = binding.get("name", binding["provider"]) + USAGE_SEPARATOR + billing_label(binding["provider"])
                     call.approval = True
                     call.approval_started = time.monotonic()
-                    if self.standing_consent(call, binding):
+                    all_token = approval_modes.token(self) if self.approve_all else None
+                    if all_token or self.standing_consent(call, binding):
                         # The person's visible setting stands in for this click; the
                         # activity row and the receipt still show it and its usage.
                         call.automatic = True
+                        call.consent_kind = approval_modes.ALL if all_token is not None else ""
+                        call.approval_consent = all_token or ""
                         call.usage_label += USAGE_SEPARATOR + STANDING_CONSENT   # English, as the model reads it.
                         self.emit("activity", {"id": call.id, "status": "running", "collaborator": call.usage_label})
                         budget.executions += 1
@@ -2208,11 +2226,12 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
                     review_again.label_usage(call, executor)   # The paid account and price its card shows.
                     call.approval = True
                     call.approval_started = time.monotonic()
-                    if apply_mutation and not call.recovery_review and (self._automatic_script(call) or self._auto_bounded(call, mode)):
-                        call.automatic, call.consent_kind = True, self.script_consent_kind(call) or ""
+                    all_token = approval_modes.token(self) if self.approve_all else None
+                    if (apply_mutation and (not call.recovery_review or all_token)
+                            and (all_token or self._automatic_script(call) or self._auto_bounded(call, mode))):
                         # UI supplies an UNDO operator bound to THIS controller,
                         # even when another conversation is currently displayed.
-                        if self._approve_automatically(call, executor, document):
+                        if self._approve_automatically(call, executor, document, approval_consent=all_token):
                             self._pump_native_jobs(executor, document, budget, commit_mutation)
                         else:
                             budget.executions += 1
@@ -2335,7 +2354,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
                 result = self._measure(call.metrics, "execution_ms", lambda: attachment_file.run(self, call))
             elif call.name in FILE_TOOLS:
                 result = self._measure(call.metrics, "execution_ms", lambda: file_tool_text.execute(   # Outside: said.
-                    self.files, call.name, call.arguments, self.checkpoints, self.request_checkpoint))
+                    self.file_workspace(call), call.name, call.arguments, self.checkpoints, self.request_checkpoint))
             elif call.name == script_store.TOOL_NAME:  # This conversation's own transcript, not the scene.
                 result = script_store.read(self, call.arguments)
             elif call.name == "angelo_read_reference":
@@ -2545,6 +2564,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
         self.version += 1
 
     def close(self):
+        approval_modes.end(self)
         self.recovery_barrier.clear()
         self._initial_recovery_evidence = {}
         self.inbox.turn_ended(False, "relaunch")   # Its pending messages stay with the chat, paused.

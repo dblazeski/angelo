@@ -300,6 +300,9 @@ def _bind(chat, ui, names, before=None, *, replaced=True):
     from .document_work import stale_memory
     key = (ui._document_serial, _scene_uid(ui, names))
     chat.awaited_file, chat.document_leaving = None, False
+    if replaced:
+        from . import approval_modes
+        approval_modes.end(chat)
     chat.document = key
     if replaced:
         stale_memory(chat, "restart", rescope=False)   # Never raises; its notes keep their scope (stale_memory).
@@ -314,6 +317,8 @@ def _bind(chat, ui, names, before=None, *, replaced=True):
 
 def _await(chat, ui, outgoing, names):
     """A bound chat whose path came back in a file that cannot confirm it: it waits and is offered it (``CHANGED``)."""
+    from . import approval_modes
+    approval_modes.end(chat)
     scene = next((name for name in names if name), "")
     record = clean_record({"id": outgoing[0], "path": outgoing[1], "scene": scene, "file": outgoing[2]})
     chat.document_leaving, chat.document = False, None

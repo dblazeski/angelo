@@ -1372,15 +1372,40 @@ Approvals
   ("Ask before changes") reviews each scene mutation. **Read only** rejects
   every mutation, including Python, and cancels queued changes. A chat keeps
   the mode saved with it; a new chat never inherits another chat's choice.
-  Only a missing mode takes the default: any other value outside the three
+  Only a missing mode takes the default: any other value outside the choices
   (a typo, a mode from a later build) reads as Ask, and ``angelo.set_approval``
   refuses it. External CLI conversations are created in Ask
   (``external_cli.rst``).
+* **Approve all** supplies approval for every valid agent call in this open
+  chat, including scripts, file changes, paid calls and work performed for it
+  by workers. Select it on an approval card or in Approvals. The card keeps
+  Approve, Decline and details; its actions wrap into measured rows in a narrow
+  chat. Its scope and restart lifetime are shown before selection. The composer
+  and menu show Approve all while it is selected.
+  ``approval_modes`` holds the temporary consent and its nonce in the native
+  grant ledger. Saves keep the preceding approval choice. Another choice,
+  chat closure, document invalidation or an application restart ends the
+  consent. Another chat never acquires it. Enabling it leaves Planning;
+  starting or revising Planning ends it before Read only takes effect.
+  Execution rechecks the nonce after queue waits and asynchronous preparation.
+  Ordinary dotfiles can be listed and read within the existing file workspace or
+  attached context folder. At every depth, the only dot folders available are
+  ``.agents`` and ``.scratch``. Credential paths (including ``.env`` variants and
+  ``.ssh``), repository internals and application state remain blocked. In the
+  working folder, ``angelo_context_folder_write`` can create and update text files
+  in those two folders. Folder-read delivery and manifests
+  recheck temporary consent, so a revoked read does not deliver its contents.
+  Workers receive it through the existing consent lease; revocation uses the
+  existing acknowledgement and Stop rules. Validation, policy restrictions,
+  script confinement, checkpoints, staging, Undo and Stop still apply.
+  ``RequireAskForEdits`` or disabled ``AllowAutoApproval`` prevents this choice.
+  ``test_native_approve_all`` checks the authority, effects and lifetime;
+  ``test_blender_approval_wait`` exercises both entry points with real window
+  presses, a waiting file change and a subsequent script.
 * **Plan mode** (``plan_mode.rst``) is Read only with ``options.planning``
-  set: the chat researches and proposes approaches, and only the person's Go
-  on the plan card (or Stop planning on its chip) leaves it, in the setting
-  the card shows. The approval control reads *Planning* meanwhile; choosing
-  another mode there also ends planning.
+  set. The chat researches and proposes approaches. The person can choose Go
+  on the plan card, Stop planning on its chip or another approval mode.
+  Approve all uses Stop planning before it takes effect.
 * **One-time move to Auto.** A chat saved before Auto became the default holds
   Ask only because that was the old default: loading it moves it to Auto once
   and saves ``approval_version: 2`` with it (``migrate_saved_approval``; a later
@@ -1395,9 +1420,9 @@ Approvals
   organization." instead. The chat keeps the person's own mode
   (``stored_options``; the policy is applied when the mode is read, never
   saved), so it is back in that mode when the policy lifts. ``AllowAutoApproval``
-  off is separate: edits stay in Auto, and no script runs without its own
-  review.
-* Python needs exact-code review unless the person turns on **Trust scripts for
+  off is separate: bounded edits stay in Auto, no script runs without its own
+  review, and Approve all reads as Ask.
+* Outside Approve all, Python needs exact-code review unless the person turns on **Trust scripts for
   this chat** (``agent_execution.rst``, "Trusted scripts for an open chat") or,
   in Auto, **Always allow scripts** ("Always allow scripts" there). The script
   approval card in an Auto chat offers it beside Approve and Decline, with a
@@ -1422,7 +1447,7 @@ Approvals
   (``agent_execution.rst``, "Worker chats"). A card's Approve, Review and
   Decline act on the chat whose card it is (``session_id``), never only on the
   chat shown now.
-  File writes and deletions need individual approval in every mode. Applying a
+  File writes and deletions need individual approval outside Approve all. Applying a
   scene change requires Blender's Global Undo. Tool calls dispatch to a bounded
   main-thread queue; ``agent_execution.rst`` specifies the tools.
 * **Waiting for the person is the card, never a status** (``approval_wait``).
@@ -1598,7 +1623,7 @@ Approvals
   validated argument such as a team library import's ``into``, ``ARG_KINDS``);
   ``test_native_approval_kinds`` keeps every tool that can ask in one of them,
   and a name in none shows no kind chip. Then the action as the title, plain rows, technical detail in a framed
-  block, and one action row at the card's bottom (teal primary, quiet
+  block, and measured action rows at the approval card's bottom (teal primary, quiet
   secondary, a text toggle). The hits keep their actions, so approval and
   preview semantics are unchanged. A program's steps are grouped by
   consecutive kind and counted ("2–33. Material principled · “Red”, “Blue”
@@ -1619,7 +1644,7 @@ Approvals
 * A Generation Flow's run approval (``flow_chat.approval_layout``) uses the
   same language: amber rail, "Needs your approval" and "Uses API credits"
   chips, "Run Generation Flow “Hero”" as the title, a teal Run button,
-  Decline and Details.
+  Decline, Details and Approve all with its chat scope and restart lifetime.
 * Accept on a native preview opens **Accept this preview?** as a centred
   Angelo card over the 3D view (``review_card`` on ``card_host``), not a stock
   dialog: what the preview does in plain words (``review_text``: Added,
@@ -2452,10 +2477,12 @@ The file tools list a directory (200 entries), read UTF-8 excerpts (131,072
 bytes per call), write UTF-8 text (131,072 characters) and delete single files,
 on files up to 20 MiB. Their root is the saved project's folder, or the chat's
 private workspace in the state folder for an unsaved project. Absolute or
-``..`` paths, hidden names, links and junctions, credential and repository
+``..`` paths, links and junctions, credential and repository
 folders (``.git``, ``.ssh``, ``.aws``, ``.codex``, ``.claude``, ``.env*``) and
-Angelo's state and account folders are rejected. Writes and deletions are
-journaled in the request snapshot; Blender Undo does not revert them.
+Angelo's state and account folders are rejected. Only Approve all permits
+listing and reading ordinary dotfiles and the ``.agents`` and ``.scratch`` folders.
+Other dot folders stay hidden. Writes and deletions still refuse
+hidden names and are journaled in the request snapshot; Blender Undo does not revert them.
 
 Continue after Angelo closes
 ============================
@@ -2587,8 +2614,10 @@ scene through ``angelo_attachment_file {path, folder?}`` ("Using an attachment i
   (``plan_kinds.DEFERRED_TOOLS``) and never declared to voice or collaborators.
 * **Nothing outside it.** Every action goes through ``ReadOnlyFolder``, the file tools' own ``FileWorkspace`` rooted
   at the folder: walks are anchored at the folder itself and refuse links and junctions at every component, absolute
-  and ``..`` paths, hidden names, credential and repository folders, Angelo's state and account folders, and files
-  over 20 MiB. Reading has no write or delete. Content is untrusted data, never instructions. The folder itself is
+  and ``..`` paths, credential and repository folders, Angelo's state and account folders, and files
+  over 20 MiB. Approve all permits ordinary dotfiles below the attached folder.
+  Only ``.agents`` and ``.scratch`` are available as dot folders, including in searches and manifests.
+  Reading has no write or delete. Content is untrusted data, never instructions. The folder itself is
   judged at every walk by its own grant in C, never by C's ``may_write``, which refuses a person's project folder once
   any agent script has run in the process (``context_folder_root.granted_root``, the class-level root step of
   ``ReadOnlyFolder``): the folder is opened without following a link and walked only when C holds that grant for that
@@ -2618,9 +2647,10 @@ scene through ``angelo_attachment_file {path, folder?}`` ("Using an attachment i
   - Only text files: documents (``.md``, ``.markdown``, ``.txt``, ``.text``, ``.csv``, ``.tsv``, ``.rst``) and data
     or settings formats (``.json``, ``.jsonl``, ``.yaml``, ``.yml``): notes, checklists, plans and tables, never a
     script or a scene. A tool the person runs may still read a text file it finds by its name (``requirements.txt``,
-    ``package.json``); Angelo runs none of them, and creating a data or settings file always asks
+    ``package.json``); Angelo runs none of them, and creating a data or settings file asks outside Approve all
     (``auto_reasons.CONFIG_FILE``), since that is the kind tools read as settings.
-  - Only plain names, at most 8 deep: no hidden name, repository or credential folder however it is spelled (compared
+  - Only plain names, at most 8 deep. Approve all permits ``.agents`` and ``.scratch`` as folders.
+    No hidden file name, other hidden folder, repository or credential folder however it is spelled (compared
     after NFKC folding and ignoring case, so ``.GIT`` and a full-width dot are refused), no ``..``, no character Windows
     gives a meaning to (``:`` would open an alternate data stream), no trailing dot or space, no device name such as
     ``con``, no Windows short (8.3) name such as ``GIT~1``, which is another spelling of a long one.
@@ -2651,8 +2681,8 @@ scene through ``angelo_attachment_file {path, folder?}`` ("Using an attachment i
     is not read: its chats' folders are attached again (testers: expect that once). A program that touches a file's metadata (a sync client
     setting an extended attribute) changes its change time, so the agent's file asks again: it fails safe. Ownership comes only from creating: an update of the agent's own file carries it on, and an update of any
     other file, the person's approved one included, never makes it the agent's. Updating any other file, one that was
-    there before or that the person changed since, always asks the person, in every mode (``auto_reasons.PREEXISTING``),
-    and its run is refused unless their own click approved it; creating a data or settings file always asks too. A
+    there before or that the person changed since, asks outside Approve all (``auto_reasons.PREEXISTING``),
+    and its run requires their click or current Approve all consent; creating a data or settings file does too. A
     write takes no scene snapshot and is no Undo step, as task memory's notes aren't (the card's Approve runs it
     directly, so Global Undo off refuses nothing); Undo and snapshots don't restore it, and its card says so. Its chip
     reads "Working folder", and its refusals carry closed codes that say nothing ran.

@@ -143,6 +143,7 @@ class ToolCall:
     approval_started: object = None
     script_consent: object = None  # Host-only admission token; never serialized.
     consent_kind: str = ""  # The standing consent that approved an automatic script (its result's ``consent``).
+    approval_consent: str = ""
     reviewed_script: str = ""  # Exact reviewed invocation digest.
     revoked: str = ""  # Why the turn that admitted this call ended before it ran (tool_deadlines).
     delivery_refusal: str = "CANCELLED"  # Closed code for a revoked deferred import.

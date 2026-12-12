@@ -268,8 +268,12 @@ class PickerFit(unittest.TestCase):
                     x, y, w, h = layout["list_rect"]
                     self.assertGreater(h, 0)
                     self.assertEqual(clip_rect((x, y, w, h), layout["rect"]), (x, y, w, h))
-                    self.assertGreaterEqual(h + .001, max(layout.get("row_heights", (0,))))
+                    heights = layout.get("row_heights", (0,))
+                    if kind == "approval":
+                        heights = [rh for mode, rh in zip(APPROVALS, heights) if mode != "APPROVE_ALL"]
+                    self.assertGreaterEqual(h + .001, max(heights))
                     targets = {stop[0] for stop in view.popup["picker_stops"]}
+                    available = targets - {("popup_approval", "APPROVE_ALL")} if kind == "approval" else targets
                     if kind == "approval":
                         self.assertEqual(targets, {("popup_approval", mode) for mode in APPROVALS})
                     elif kind == "models":
@@ -283,11 +287,16 @@ class PickerFit(unittest.TestCase):
                         view.key("TAB")
                         view.draw()
                         focus = picker.key_focus(view.state)
+                        if focus not in available:
+                            self.assertNotIn(focus, view.pointer_targets(), "unreadable consent is never a grant")
+                            view.key("RET")
+                            self.assertEqual(view.dispatched, [])
+                            continue
                         self.assertIn(focus, view.pointer_targets())
                         rect = next(rect for target, rect, _ in view.popup["picker_stops"] if target == focus)
                         self.assertIn((rect, *focus), view.state["popup_hits"], "the entire focused control is visible")
                         tabbed.add(focus)
-                    self.assertEqual(tabbed, targets)
+                    self.assertEqual(tabbed, available)
                     if kind == "controls":
                         view.ring.assert_called_once()
                     # Independently wheel from the start to every row, as a pointer user can.
@@ -303,9 +312,45 @@ class PickerFit(unittest.TestCase):
                             if scrolls:
                                 hits = [hit for hit, action, value in view.state["popup_hits"] if (action, value) == target]
                                 expected = clip_rect(rect, view.popup["layout"]["list_rect"])
+                                if target not in available:
+                                    expected = None
                                 self.assertEqual(hits, [expected] if expected else [])
                         seen |= view.pointer_targets()
-                    self.assertEqual(seen, targets)
+                    self.assertEqual(seen & targets, available)
+
+    def test_approve_all_requires_its_whole_scope_and_explains_insufficient_room(self):
+        from angelo_agent.dialog_disclosure import ENLARGE
+        target = ("popup_approval", "APPROVE_ALL")
+        for width, height in ((84, 117), (256, 500)):
+            canvas = PickerCanvas("approval", width, height)
+            canvas.draw()
+            for _ in canvas.popup["picker_stops"]:
+                canvas.key("TAB")
+                canvas.draw()
+                if picker.key_focus(canvas.state) == target:
+                    break
+            self.assertEqual(picker.key_focus(canvas.state), target)
+            if width == 84:
+                self.assertNotIn(target, canvas.pointer_targets())
+                self.assertIn(("disabled", ENLARGE), canvas.pointer_targets())
+                canvas.key("RET")
+                self.assertEqual(canvas.dispatched, [])
+            else:
+                self.assertIn(target, canvas.pointer_targets())
+                canvas.click(target)
+                self.assertEqual(canvas.dispatched, [target])
+
+    def test_approve_all_explains_a_policy_lock_before_a_press(self):
+        from angelo_agent import managed_policy
+        self.addCleanup(managed_policy.reset)
+        for policy, why in ((managed_policy.Policy(require_ask_for_edits=True), managed_policy.ASK_REQUIRED),
+                            (managed_policy.Policy(allow_auto_approval=False), managed_policy.AUTO_APPROVAL_OFF)):
+            managed_policy.reset(policy)
+            canvas = PickerCanvas("approval", 360, 600)
+            canvas.draw()
+            self.assertIn(("disabled", why), canvas.pointer_targets())
+            self.assertNotIn(("popup_approval", "APPROVE_ALL"), canvas.pointer_targets())
+            self.assertIn(("popup_approval", "ASK"), canvas.pointer_targets())
 
     def test_tab_return_uses_the_native_popup_dispatch_target(self):
         for kind, target in (("approval", ("popup_approval", "READ_ONLY")),

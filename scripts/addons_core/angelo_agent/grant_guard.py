@@ -408,7 +408,7 @@ def setting(name):
 # "<prefix><action>" with its value's digest; a click runs in the grant scope its press's ticket opens, and without one
 # (a key, a press that minted nothing) outside any, so whatever it reaches that grants refuses (``refusal``). The
 # guarded operators and entries are the inventory; approval and plan controls (``SHIELDED``) arm after the shield.
-SHIELDED = frozenset({"approve", "review", "script_session_allow", "script_always_allow", "script_remember",
+SHIELDED = frozenset({"approve", "approval_all", "review", "script_session_allow", "script_always_allow", "script_remember",
                       "confirm", "accept", "plan_go", "plan_chip_stop", "plan_chip_revise"})
 MAX_REGIONS = 256
 

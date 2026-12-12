@@ -97,7 +97,7 @@ ENTRY_FOR = {
     "angelo.toggle_fast": (["controller.Controller.set_options"], "set_options"),
     "angelo.enhancer_settings": (["studio_state.StudioLibrary.configure_enhancer"], "configure_enhancer"),
     "angelo.trusted_scripts": (["trusted_scripts.TrustedScripts.set_trusted_scripts"], "set_trusted_scripts"),
-    "angelo.set_approval": (["controller.Controller.set_options"], "set_options"),
+    "angelo.set_approval": (["controller.Controller.set_options"], "approval_modes.choose"),
     "angelo.plan_go": (["planning_controls.go", "controller.Controller.set_options"], "planning_controls.go"),
     "angelo.plan_stop": (["planning_controls.stop", "controller.Controller.set_options"], "planning_controls.stop"),
     "angelo.approve": (["controller.Controller.approve_tool", "controller.Controller.execute_tool"], "approve_tool"),
@@ -303,7 +303,7 @@ class AuditTests(GuardCase):
         """r2 S2: Ask and Read only passed the operator and were then refused by ``set_options``'s entry."""
         set_approval, controller = self.cls_of("angelo.set_approval"), self.modules["controller"]
         lead = importlib.import_module("angelo_agent.worker_consent_lead")
-        for mode, guarded in (("ASK", False), ("READ_ONLY", False), ("AUTO_BOUNDED", True)):
+        for mode, guarded in (("ASK", False), ("READ_ONLY", False), ("AUTO_BOUNDED", True), ("APPROVE_ALL", True)):
             for script in (False, True):
                 with self.subTest(mode=mode, script=script):
                     target = chat(approval="AUTO_BOUNDED" if mode != "AUTO_BOUNDED" else "ASK")

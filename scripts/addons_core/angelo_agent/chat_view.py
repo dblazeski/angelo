@@ -397,7 +397,7 @@ def _draw_chat():
                             from . import flow_chat, studio
                             ops, _ = flow_chat.approval_layout(message["call"], 16, top, width - 32, _flow_wrap, line_height, message["details"],
                                                               message.get("note", ""), band=(message_bottom, ceiling),
-                                                              covers=chat_covers.live(state), view=state)
+                                                              covers=chat_covers.live(state), view=state, measure=measure)
                             flow_chat.draw(ops, state["hits"], elide, shape, text, studio.thumbnail)
                             flow_chat.offered(message["call"], state, ops, region, _scroll, ui_scale())   # Run binds this draw, once.
                         elif role == "approval_plain":
@@ -634,12 +634,12 @@ def dispatch_action(context, controller, action, value):
     elif action == "flow_details":
         expanded = state.setdefault("expanded", set())
         expanded.symmetric_difference_update({("approval", value)})
-    elif action.startswith(("approval_",)):
+    elif action.startswith(("approval_",)) and action != "approval_all":
         try:
             chat_cards.dispatch(context, controller, state, action, value)
         except (ValueError, OSError, RuntimeError) as error:
             controller.status = str(error)[:200]
-    elif action.startswith(("flow_", "job_", "script_", "plan_")):
+    elif action.startswith(("flow_", "job_", "script_", "plan_", "approval_all")):
         chat_cards.perform(controller, action, lambda: chat_cards.dispatch(context, controller, state, action, value))
     elif action.startswith("notice_"):   # A notice card's own pill (chat_notices).
         chat_notices.dispatch(context, controller, state, action, value)

@@ -255,6 +255,15 @@ Known gaps, by design or for later:
 Approval timeouts and turn end
 ------------------------------
 
+**Approve all** applies to valid calls already waiting and to new calls in
+the same open chat. The controller records the current grant on the call.
+It checks that grant again before execution, including after a queue wait
+or asynchronous preparation. A later grant cannot authorize an earlier
+revoked call. Worker chats also need the current consent lease. The usual
+checks for Stop, expiry, policy, document and invocation identity still
+apply, as do staging, checkpoints and Undo. See ``agent_chat.rst`` for
+the controls, file access and lifetime.
+
 One table, ``tool_deadlines.tool_seconds``, gives how long a native call may
 wait for the person: 180 s for every call (queueing, preparation and the click),
 600 s for ``angelo_execute_python`` (its exact code is read first), and 1,500 s

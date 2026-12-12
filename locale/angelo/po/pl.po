@@ -5670,6 +5670,14 @@ msgstr "Zatwierdzenia"
 msgid "Approve"
 msgstr "Zatwierdź"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "Zatwierdź wszystko"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "Zatwierdzaj wszystkie wywołania agenta w tym czacie, w tym skrypty, zmiany plików i płatne użycie. Wyłącza się po ponownym uruchomieniu."
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

@@ -513,7 +513,7 @@ class WiringTests(LeadFixture):
         import ast
         addon = Path(__file__).resolve().parents[3] / "scripts/addons_core/angelo_agent"
         sites = {("trusted_scripts.py", "set_trusted_scripts"): "changed",
-                 ("trusted_scripts_ui.py", "ANGELO_OT_set_approval.execute"): "changed",
+                 ("approval_modes.py", "choose"): "changed",
                  ("always_allow.py", "_tell_workers"): "changed",   # Every Always allow change (its set_enabled).
                  ("team_account_ui.py", "ANGELO_OT_team_sign_out.execute"): "changed",
                  ("team_account_ui.py", "close"): "changed",

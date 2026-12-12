@@ -73,3 +73,18 @@ def changed(chat, enabled):
         if lead_of(worker) is chat:
             worker._trust_follows = worker._trust_follows or enabled   # ... until the lead turns trust on again.
             worker.version += 1   # Its trust menu, composer label and cards show the change.
+
+
+def approval_changed(chat):
+    from . import approval_modes
+    for worker in list(_followers):
+        if lead_of(worker) is not chat or not is_worker(worker) or worker.document_invalid or worker._closing:
+            continue
+        inherited_from = getattr(worker, "_approve_all_lead", None)
+        if (approval_modes.active(chat) and worker.state["options"]["approval"] != "READ_ONLY"
+                and (not approval_modes.active(worker) or inherited_from == chat.state["id"])):
+            approval_modes.inherit_all(worker, chat)
+            worker.version += 1
+        elif not approval_modes.active(chat) and inherited_from == chat.state["id"]:
+            approval_modes.end(worker)
+            worker._approve_all_lead = None

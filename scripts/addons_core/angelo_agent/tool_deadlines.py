@@ -153,6 +153,8 @@ def started(host, call, *, ready=None, authority=None, **marks):
     A host with ``start_refusal`` (a worker's hosted chat: a Stop or consent marked on arrival) is asked here too.
     A deferred writer may check its exact delivery with ``ready``, holding its authority through the marks."""
     with host.lock, (authority if authority is not None else nullcontext()):
+        from . import approval_modes
+        call.revoked = call.revoked or approval_modes.start_refusal(host, call) or ""
         refusal = getattr(host, "start_refusal", None)
         if not getattr(call, "revoked", "") and callable(refusal):
             reason = refusal(call)

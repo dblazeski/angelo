@@ -196,13 +196,13 @@ class WiringTests(unittest.TestCase):
         draw = (ADDON / "chat_card_draw.py").read_text(encoding="utf-8")
         approval = draw[draw.index("def _draw_approval"):draw.index("def _count_chips")]
         self.assertEqual(approval.count('"approve"'), 1)
-        self.assertIn('"approve", key, "primary")\n         if approval_disclosure.footer(message, state, key, '
-                      'bottom + BUTTON_Y + BUTTON_H', approval)
-        self.assertIn("else approval_disclosure.withheld(", approval)
+        self.assertIn('offered = approval_disclosure.footer(message, state, key, actions_top', approval)
+        self.assertIn('enabled = offered and all_offered if action == "approval_all" else action != "approve" or offered', approval)
+        self.assertIn('if enabled:\n        state["hits"].append((rect, action, value))', approval)
         block = draw[draw.index("def approval_block"):draw.index("PREVIEW_TITLE")]
         self.assertIn("footer=approval_disclosure.footer_rows(", block)
         self.assertIn("approval_disclosure.footer_height(card, line_height)", block)   # Its room in the card.
-        self.assertIn("approval_disclosure.footer_height(message, line_height), button)", approval)   # Standing above.
+        self.assertIn("standing_top = (actions_top + approval_disclosure.footer_height(message, line_height)", approval)
         review = (ADDON / "approval_review.py").read_text(encoding="utf-8")
         self.assertIn('transcript["disclosure"] = message.get("disclosure") or ""', review)
         self.assertEqual(disclosure_gate.COMMITS["approve_card"], ("approval_disclosure", "offered"))

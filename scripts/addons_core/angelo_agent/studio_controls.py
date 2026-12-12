@@ -12,6 +12,12 @@ from .studio_state import ASPECTS
 from .refusal_codes import coded
 
 
+def tripo_face_limit(model):
+    if model.startswith("P2-"):
+        return 50000
+    return 2000000 if model == "v3.5-20261108" else 1500000
+
+
 def capabilities(mode, model=""):
     mode = service_mode(mode) if mode in SPECS else mode
     kind = kind_of(mode, model)
@@ -52,7 +58,7 @@ def capabilities(mode, model=""):
         return out
     if mode in {"tripo_api", "meshy_api"}:
         return {"polycount": {"minimum": 48 if mode == "tripo_api" else 100,
-            "maximum": ((50000 if model.startswith("P2-") else 1500000) if mode == "tripo_api"
+            "maximum": (tripo_face_limit(model) if mode == "tripo_api"
                         else 15000 if model.startswith("meshy-t3") else 300000)},
             "texture": [False, True], "references_max": 1}
     resolutions = (list(SEEDREAM_IMAGE_CONTROLS[model]["resolution"])

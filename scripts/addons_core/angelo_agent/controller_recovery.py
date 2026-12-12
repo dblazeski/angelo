@@ -64,6 +64,8 @@ def rebind_after_restore(controller, document, checkpoint_id, *, project_scope=N
     if getattr(controller, "remote_executor", None) is not None:
         return {"warnings": warnings}   # A worker Blender's chat: Angelo restored its own file, not the worker's part.
     with controller.lock:
+        from . import approval_modes
+        approval_modes.end(controller)
         provider, voice = controller.provider, controller.voice
         controller._epoch += 1
         controller._request_generation += 1

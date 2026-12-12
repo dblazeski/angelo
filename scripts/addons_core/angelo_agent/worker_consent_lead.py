@@ -62,7 +62,7 @@ _generations = {}     # session -> Stops so far: a card drawn before one is stal
 _drawn = {}           # session -> {call id: (name, digest, generation)}: the cards its ``pending`` events carry
 _shown = {}           # session -> {call id: digest}: what each card last drew (``drew``); "" once spent, never undrawn
 _nonces = {}          # id(token) -> (token, nonce): one nonce per consent token, kept while it is granted
-UNKNOWN = {"auto": True, "scripts": "unknown", "always_allow": "unknown"}   # A lost lease: every send narrows it.
+UNKNOWN = {"auto": True, "scripts": "unknown", "always_allow": "unknown", "approve_all": "unknown"}   # A lost lease: every send narrows it.
 
 
 def enabled(environ=None):
@@ -195,6 +195,10 @@ def grants(controller):
             or not _auto(controller)):   # The lead's own options: the confirmed ones and every change still waiting.
         return {"auto": False}
     granted = {"auto": True}
+    from . import approval_modes
+    all_token = approval_modes.token(controller)
+    if all_token is not None:
+        granted["approve_all"] = all_token
     consents = controller.chat_consents()
     if consents:
         granted["scripts"] = _nonce(consents[0])

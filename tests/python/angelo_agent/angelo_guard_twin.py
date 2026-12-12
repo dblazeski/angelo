@@ -114,7 +114,8 @@ def window_state(window):
 
 def reset():
     with _lock:
-        _ledger.clear()
+        for _, values in _ledger.values():
+            values.clear()   # Keep namespaces defined by the add-on when it loaded, as with _automatic.
         _tickets.clear()
         _unarmed.clear()
         _regions.clear()   # Not _automatic: Angelo lists its operators once, as it loads (as in C).

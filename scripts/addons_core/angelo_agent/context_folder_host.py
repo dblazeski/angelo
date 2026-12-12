@@ -26,7 +26,7 @@ import uuid
 from contextlib import contextmanager
 from weakref import WeakSet
 
-from . import context_folder, owned_paths, script_confinement, write_refusal_notice, write_roots
+from . import approval_modes, context_folder, owned_paths, script_confinement, write_refusal_notice, write_roots
 from .ui_text import n_, notice
 
 TOOL = context_folder.TOOL
@@ -326,11 +326,13 @@ def _excluded(controller):
     return (getattr(files, "source", None) or getattr(files, "initial", None) or []) if files is not None else []
 
 
-def _workspace(controller, folder, folder_id, *, chat=None):
+def _workspace(controller, folder, folder_id, *, chat=None, consent=None):
     """The folder's reader, judged at each walk by its read grant in C (``ReadOnlyFolder._granted``)."""
     from .context_folder_grants import key
     return context_folder.ReadOnlyFolder(folder, excluded=_excluded(controller),
-                                         grant=key(controller.state["id"] if chat is None else chat, folder_id))
+                                         grant=key(controller.state["id"] if chat is None else chat, folder_id),
+                                         read_consent=(lambda: approval_modes.token(controller) == consent)
+                                         if consent is not None else None)
 
 
 def working_workspace(controller, record):
@@ -371,12 +373,14 @@ def observation(controller):
         key = (chat, record["id"])
         with _lock:
             entry = _manifests.get(key)
-            if entry is None or entry["folder"] != str(folder):
-                entry = _manifests[key] = {"folder": str(folder), "value": None, "at": 0.0, "busy": False,
+            consent = approval_modes.token(controller)
+            if entry is None or entry["folder"] != str(folder) or entry["consent"] != consent:
+                entry = _manifests[key] = {"folder": str(folder), "value": None, "at": 0.0, "busy": False, "consent": consent,
                                            "ready": threading.Event()}   # Set once the first manifest is built.
             if time.monotonic() - entry["at"] > MANIFEST_TTL and not entry["busy"]:
                 entry["busy"] = True
-                threading.Thread(target=_build, args=(entry, _workspace(controller, folder, record["id"]), folder.name),
+                workspace = _workspace(controller, folder, record["id"], consent=consent)
+                threading.Thread(target=_build, args=(entry, workspace, folder.name),
                                  daemon=True, name="AngeloContextManifest").start()
             value = entry["value"]
         # Its name and role as they are now: the person may switch the working folder between builds.
@@ -387,6 +391,8 @@ def observation(controller):
 def _build(entry, workspace, label):
     try:
         value = context_folder.manifest(workspace, label)
+        if workspace.read_consent is not None and not workspace.read_consent():
+            value = {"folder": label, "unreadable": True}
     except (OSError, ValueError):
         value = {"folder": label, "unreadable": True}
     with _lock:
@@ -422,18 +428,20 @@ def start(controller, call):
         controller.emit("delegate_finished", {"call_id": call.id, "result": {"error": folder}, "_call": call})
         return None
     references = controller.references
+    consent = approval_modes.token(controller)
     try:
-        workspace = _workspace(controller, folder, record["id"])
+        workspace = _workspace(controller, folder, record["id"], consent=consent)
     except (OSError, ValueError):   # Moved, removed or no longer a folder: said without its path.
         controller.emit("delegate_finished", {"call_id": call.id, "_call": call, "result": {
             "error": "The attached folder can't be opened now; the person can attach it again"}})   # i18n: model-facing
         return None
     chat = controller.state["id"]
     with _lock:   # A grant from before this process gets its token on first use.
-        token = generation(chat, record["id"])
+        attached = _grant_holds(chat, record["id"], generation(chat, record["id"]))
     job = context_folder.FolderJob(controller, call, workspace,
                                    lambda data, suffix: stage_image(references, data, suffix),
-                                   granted=_grant_holds(chat, record["id"], token))
+                                   granted=lambda: attached() and (workspace.read_consent is None
+                                                                 or workspace.read_consent()))
     job.folder_id = record["id"]
     controller.delegate_jobs[call.id] = job
     job.start()

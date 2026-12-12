@@ -17,6 +17,12 @@ PLANNING = "PLANNING"   # A Read only chat with ``planning`` set (plan_mode.rst)
 #                         planning turn ends with a plan card, whichever route started planning (``mode_of``).
 COACH = "COACH"         # Guided Coach Mode (learn_mode.rst): read-only step-by-step coaching with 3D viewport guides.
 NOTES = {
+    "APPROVE_ALL": ("Approval mode now: Approve all. The person approved agent calls in this open chat, including "
+                    "scripts, file changes and paid usage. Calls run without individual approval. Validation, "
+                    "organization policy and Stop still apply. Ordinary dotfiles are readable. The only readable "
+                    "dot folders are .agents and .scratch. In the working folder, use angelo_context_folder_write "
+                    "to create or update text files inside them. Credentials, repository internals and application state "
+                    "remain blocked. This setting clears on restart."),
     "AUTO_BOUNDED": ("Approval mode now: Approve for me. Bounded typed edits run without a card; anything else asks "
                      "the person on a card. An earlier mode's refusals no longer apply."),
     "ASK": ("Approval mode now: Ask before changes. Make the changes the request needs as usual; each one asks the "

@@ -24,6 +24,9 @@ def _scenario_project_id():
 def catalog_extra_models(svc, kind, seen):
     """Signed remote catalog models for ``(svc, kind)`` not already in bundled ``seen`` IDs."""
     from . import model_catalog_feed
+    # Unlisted IDs on video connections use video controls. Magnific requires a bundled control table.
+    if svc == "magnific_api" or (kind != "VIDEO" and SPECS[svc]["kind"] == "VIDEO"):
+        return []
     return [dict(id=m.id, name=m.name, description="", efforts=[], images=False, fast_tier=None,
                  context_window=0, default=False, runtime_default_alias=False, kind=m.kind, _catalog=True)
             for m in model_catalog_feed.extra_models_for(svc, kind) if m.id not in seen]

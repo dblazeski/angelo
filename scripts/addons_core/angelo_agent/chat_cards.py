@@ -201,7 +201,7 @@ def script_rule(controller, approval):
         from .display_text import shown
         return shown(managed_policy.off_reason(policy, "allow_auto_approval", REVIEW_EVERY_SCRIPT))
     consent = controller.standing_script_consent() if hasattr(controller, "standing_script_consent") else None
-    if consent is not None and consent[0] == "session":   # Trust scripts for this chat: Ask and Auto alike.
+    if approval == "APPROVE_ALL" or consent is not None and consent[0] == "session":
         return iface_("This chat's scripts run without asking for this session.")
     if approval == "ASK":
         return iface_("Every script asks for your review before it runs.")
@@ -240,8 +240,27 @@ def draw_standing_line(state, width, y, text, kind):
     state["hits"].append(((off_x - 8, y + 3, off_width + 16, 29), "script_standing_off", kind))
 
 
+def approve_all_target(call):
+    from .approval_review import review_token
+    from .review_again import generation
+    return (call.chat_id, call.id, generation(call), review_token(call), getattr(call, "approval_digest", None))
+
+
 def dispatch(context, controller, state, action, value):
     """A flow, job or script card click, or the pointer to a waiting approval card, on the main thread."""
+    if action == "approval_all":
+        from . import approval_modes, flow_chat, review_again, ui, worker_consent
+        from .approval_review import approve_current_review
+        session, call_id = value[:2]
+        target = ui._controllers.get(session)
+        call = target.pending.get(call_id) if target is not None else None
+        if (call is None or not worker_consent.awaiting_person(call) or target.expire_tool(call)
+                or review_again.shielded(call_id) or value != approve_all_target(call)
+                or not approve_current_review(target, call_id, {"approval_review": value[3]})
+                or flow_chat.refused(call, state, context)):
+            return False
+        approval_modes.choose(target, approval_modes.ALL)
+        return True
     if action == "approval_switch":
         from . import launcher_waiting
         launcher_waiting.select(value)
@@ -294,6 +313,7 @@ def dispatch(context, controller, state, action, value):
 # instead; raw exception text is never shown (it is logged). ``controller.status`` is no channel for this: it is drawn
 # only while a turn runs.
 REFUSED = {
+    "approval_all": n_("This approval is no longer waiting; nothing was approved."),
     "open_studio": n_("Media Studio couldn't open here. Try again in a moment."),
     "flow_toggle": n_("This run's steps can't be changed now: it is no longer waiting for your approval."),
     "flow_stop": n_("This run's steps can't be changed now: it is no longer waiting for your approval."),

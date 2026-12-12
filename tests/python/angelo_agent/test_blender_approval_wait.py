@@ -20,6 +20,10 @@ Covered, in Auto unless said:
    double-click's second press on the pill's spot is taken by the shield (an inert hit), answers nothing and shows
    no hover or hand, although a reply's link lies under it; once the shield lapses the spot is no hit at all: the
    hover, the hand and a press reach the link (released elsewhere, so nothing opens); Decline then works.
+6. Approve all from the card writes the waiting file, then runs a script without separate script trust. Ask from
+   the menu ends that consent; the next delete waits until Approve all is selected from the same menu.
+7. Approve all also reads ordinary hidden workspace files, then stages and verifies a native program. One Undo
+   removes only that program's change.
 
 Run through ``run_native_suites.py --gui --include test_blender_approval_wait``; check ``approval-wait-gui.json``
 for ``success`` and ``phase == "complete"``.
@@ -99,9 +103,15 @@ def actions():
     return [(action, value) for _, action, value in hits()]
 
 
+def all_target(controller, call_id):
+    from angelo_agent.chat_cards import approve_all_target
+    return approve_all_target(controller.pending[call_id])
+
+
 def centre(action, value=None):
     area, region = chat()
-    rect = next(r for r, a, v in hits() if a == action and (value is None or v == value))
+    controls = view_state()["popup_hits"] if action == "popup_approval" else hits()
+    rect = next(r for r, a, v in controls if a == action and (value is None or v == value))
     return qa_input.chat_point(region, rect)   # Canvas points to window pixels.
 
 
@@ -164,6 +174,9 @@ def finish(error=None):
     if state.get("finished"):
         return
     state["finished"] = True
+    if "look_token" in state:
+        import qa_look
+        qa_look.restore(state["look_token"])
     try:
         from angelo_agent import ui
         controller = ui.get_controller()
@@ -203,6 +216,14 @@ def ask_for(controller, label, name, arguments):
     controller.request_tool(label, name, arguments, state["replies"].append)
     chat()[0].tag_redraw()
     return controller.state["id"] + "/" + label
+
+
+def key(kind):
+    region = chat()[1]
+    x, y = region.x + region.width // 2, region.y + region.height // 2
+    window().event_simulate(type='MOUSEMOVE', value='NOTHING', x=x, y=y)
+    for value in ('PRESS', 'RELEASE'):
+        window().event_simulate(type=kind, value=value, x=x, y=y)
 
 
 def nothing_says_it_waits(prefix, controller, shown):
@@ -246,6 +267,10 @@ def tick():
                 return .2
             check("a_new_chat_is_in_auto", controller.state["options"]["approval"] == "AUTO_BOUNDED",
                   controller.state["options"])
+            for folder in (".agents", ".scratch", ".other"):
+                directory = controller.files.root / folder
+                directory.mkdir()
+                (directory / "notes.md").write_text(folder + " fixture", encoding="utf-8")
             state["write"] = ask_for(controller, "aw-write-1", "angelo_write_file", WRITE)
             state["phase"] = "write_card"
             return .3
@@ -445,9 +470,204 @@ def tick():
             check("no_pill_without_a_card", ("approval_reveal", state["far"]) not in actions())
             check("revealed_card_declined_by_its_own_button",
                   sum(r.get("error_code") == "DECLINED" for r in state["replies"] if isinstance(r, dict)) == 2)
-            state["phase"] = "done"
+            controller.set_options(approval="ASK")
+            from angelo_agent.chat_history import scroll_key
+            chat_view._scroll[scroll_key(chat()[0], controller.state["id"])] = 0
+            state["all_write"] = ask_for(controller, "all-write", "angelo_write_file",
+                                          {"path": "approved-all.txt", "content": "Approve all card"})
+            state["phase"] = "all_card"
             return .1
-        if phase == "done":
+        if phase == "all_card":
+            target = all_target(controller, state["all_write"])
+            if not wait(lambda: ("approval_all", target) in actions()):
+                return .2
+            shown = capture("aw-10-approve-all-card.png")
+            from angelo_agent.chat_settings import APPROVALS
+            check("approve_all_scope_is_drawn", compact(iface_(APPROVALS["APPROVE_ALL"][1])) in compact(shown), shown)
+            check("approve_all_keeps_single_approve_decline_and_details",
+                  all((action, state["all_write"]) in actions() for action in ("approve", "decline", "review")))
+            click("approval_all", target)
+            state["phase"] = "all_card_enabled"
+            return .3
+        if phase == "all_card_enabled":
+            path = controller.files.root / "approved-all.txt"
+            if not wait(lambda: state["all_write"] not in controller.pending and path.exists()):
+                return .2
+            check("approve_all_card_resumes_the_waiting_call", controller.approve_all and path.read_text() == "Approve all card")
+            shown = capture("aw-11-approve-all-active.png")
+            check("approve_all_is_the_composer_choice", iface_("Approve all") in shown, shown)
+            state["all_script"] = ask_for(controller, "all-script", "angelo_execute_python", {
+                "description": "Set the Approve all fixture value", "code": "bpy.context.scene['qa_approve_all'] = 1\nresult = 1"})
+            state["phase"] = "all_script"
+            return .3
+        if phase == "all_script":
+            if not wait(lambda: state["all_script"] not in controller.pending):
+                return .2
+            check("approve_all_runs_a_future_script_without_script_trust", bpy.context.scene.get("qa_approve_all") == 1
+                  and not controller.trusted_scripts and not controller.always_allow_scripts)
+            click("approval")
+            state["phase"] = "all_menu_off"
+            return .3
+        if phase == "all_menu_off":
+            if not wait(lambda: any(a == "popup_approval" and v == "ASK" for _, a, v in view_state().get("popup_hits", ()))):
+                return .2
+            click("popup_approval", "ASK")
+            state["phase"] = "all_menu_narrowed"
+            return .3
+        if phase == "all_menu_narrowed":
+            if not wait(lambda: controller.state["options"]["approval"] == "ASK"):
+                return .2
+            check("approve_all_menu_ends_consent", not controller.approve_all)
+            state["all_delete"] = ask_for(controller, "all-delete", "angelo_delete_file", {"path": "approved-all.txt"})
+            state["phase"] = "all_delete_waits"
+            return .3
+        if phase == "all_delete_waits":
+            if not wait(lambda: ("decline", state["all_delete"]) in actions()):
+                return .2
+            check("ask_again_leaves_the_next_delete_waiting", (controller.files.root / "approved-all.txt").exists())
+            click("approval")
+            state["phase"] = "all_menu_on"
+            return .3
+        if phase == "all_menu_on":
+            if not wait(lambda: any(a == "popup_approval" and v == "APPROVE_ALL"
+                                    for _, a, v in view_state().get("popup_hits", ()))):
+                return .2
+            capture("aw-12-approve-all-menu.png")
+            click("popup_approval", "APPROVE_ALL")
+            state["phase"] = "all_menu_enabled"
+            return .3
+        if phase == "all_menu_enabled":
+            if not wait(lambda: state["all_delete"] not in controller.pending):
+                return .2
+            check("approve_all_menu_resumes_the_waiting_delete", controller.approve_all
+                  and not (controller.files.root / "approved-all.txt").exists())
+            import qa_look
+            state["look_token"] = qa_look.current()
+            state["original_width"] = chat()[0].width
+            state["matrix_index"] = 0
+            state["phase"] = "matrix_prepare"
+            return .1
+        if phase == "matrix_prepare":
+            import qa_look
+            cases = (("en_US", 1.0, 560), ("de_DE", 1.5, 440), ("ar_EG", 1.5, 440))
+            if state["matrix_index"] == len(cases):
+                qa_look.restore(state["look_token"])
+                state["resize"] = qa_input.resize_area(window(), chat()[0], state["original_width"])
+                state["phase"] = "matrix_restore"
+                return .1
+            language, scale, width = cases[state["matrix_index"]]
+            controller.set_options(approval="ASK")
+            qa_look.apply(language=language, scale=scale)
+            state["matrix_language"] = language
+            state["resize"] = qa_input.resize_area(window(), chat()[0], width)
+            state["phase"] = "matrix_resize"
+            return .2
+        if phase in {"matrix_resize", "matrix_restore"}:
+            delay = next(state["resize"], None)
+            if delay is not None:
+                return delay
+            del state["resize"]
+            if phase == "matrix_restore":
+                state["before_reads"] = len(state["replies"])
+                for folder in (".agents", ".scratch", ".other"):
+                    ask_for(controller, "read-" + folder, "angelo_read_file",
+                            {"path": folder + "/notes.md", "start": 0, "length": 100})
+                state["phase"] = "all_reads"
+                return .3
+            from angelo_agent.chat_history import scroll_key
+            chat_view._scroll[scroll_key(chat()[0], controller.state["id"])] = 0
+            state["matrix_call"] = ask_for(controller, "matrix-%d" % state["matrix_index"], "angelo_write_file", {
+                "path": "matrix-%d.txt" % state["matrix_index"], "content": "Measured translated controls"})
+            state["phase"] = "matrix_card"
+            return .3
+        if phase == "matrix_card":
+            target = all_target(controller, state["matrix_call"])
+            language = state["matrix_language"]
+            disclosure = "approval_all/" + state["matrix_call"]
+            if view_state().get("approval_disclosed", {}).get(disclosure) is False:
+                from angelo_agent.chat_history import scroll_key
+                rect, viewport, _ = view_state()["approval_measured"][disclosure]
+                extra = rect[1] + rect[3] - viewport[1] - viewport[3]
+                if extra > 0 and language not in state.get("matrix_viewports", {}):
+                    check(language + "_clipped_scope_cannot_grant", ("approval_all", target) not in actions())
+                    capture("aw-matrix-viewport-" + language + ".png")
+                    state.setdefault("matrix_viewports", {})[language] = (rect, viewport)
+                    chat_view._scroll[scroll_key(chat()[0], controller.state["id"])] = extra + 2
+                    chat()[0].tag_redraw()
+                    return .2
+            if not wait(lambda: ("approval_all", target) in actions()):
+                return .2
+            filename = "aw-matrix-card-" + language + ".png"
+            shown = capture(filename)
+            from angelo_agent.chat_settings import APPROVALS
+            from angelo_agent import rtl_text
+            reading = " ".join(rtl_text.to_logical(line) for line in state["drawn"][filename])
+            check(language + "_scope_is_whole", compact(rtl_text.to_logical(iface_(APPROVALS["APPROVE_ALL"][1])))
+                  in compact(reading) and view_state()["approval_disclosed"][disclosure], reading)
+            check(language + "_all_actions_are_reachable", all((action, state["matrix_call"]) in actions()
+                  for action in ("approve", "decline", "review")))
+            if language == "de_DE":
+                state["tabs"] = 0
+                state["phase"] = "matrix_keyboard"
+            else:
+                click("approval_all", target)
+                state["phase"] = "matrix_enabled"
+            return .2
+        if phase == "matrix_keyboard":
+            target = ("approval_all", all_target(controller, state["matrix_call"]))
+            if view_state().get("focus") == target:
+                state.setdefault("focused_at", time.monotonic())
+                if not qa_input.focus_armed(state["focused_at"]):
+                    return .1
+                state.pop("focused_at")
+                capture("aw-matrix-keyboard-de_DE.png")
+                key('RET')
+                state["phase"] = "matrix_enabled"
+                return .2
+            assert state["tabs"] < 60, "Tab never reached Approve all"
+            key('TAB')
+            state["tabs"] += 1
+            return .1
+        if phase == "matrix_enabled":
+            if not wait(lambda: state["matrix_call"] not in controller.pending):
+                return .2
+            check(state["matrix_language"] + "_consent_and_execution_agree", controller.approve_all)
+            capture("aw-matrix-enabled-" + state["matrix_language"] + ".png")
+            state["matrix_index"] += 1
+            state["phase"] = "matrix_prepare"
+            return .1
+        if phase == "all_reads":
+            if not wait(lambda: not controller.pending):
+                return .2
+            replies = state["replies"][state["before_reads"]:]
+            check("approve_all_reads_only_agents_and_scratch", len(replies) == 3 and
+                  {reply["text"] for reply in replies if "text" in reply} == {".agents fixture", ".scratch fixture"}
+                  and sum("error" in reply for reply in replies) == 1, replies)
+            operation = PROGRAM["operations"][0]
+            program = dict(PROGRAM, operations=[dict(operation, parameters=dict(
+                operation["parameters"], name="Automatic Cube"))])
+            state["before_program"] = len(state["replies"])
+            state["all_program"] = ask_for(controller, "all-program", "angelo_scene_program", program)
+            state["phase"] = "all_program"
+            return .2
+        if phase == "all_program":
+            if not wait(lambda: state["all_program"] not in controller.pending):
+                return .2
+            replies = state["replies"][state["before_program"]:]
+            check("approve_all_commits_one_verified_stage", len(replies) == 1 and replies[0].get("success")
+                  and replies[0].get("status") == "committed" and replies[0].get("undo_published")
+                  and replies[0].get("verified", {}).get("matches_stage") == 1
+                  and "Automatic Cube" in window().scene.objects and controller.approve_all, replies)
+            check("approve_all_keeps_the_request_checkpoint", bool(controller.request_checkpoint))
+            state["phase"] = "all_undo"
+            return .2
+        if phase == "all_undo":
+            area = next(a for a in window().screen.areas if a.type == 'VIEW_3D')
+            region = next(r for r in area.regions if r.type == 'WINDOW')
+            with bpy.context.temp_override(window=window(), area=area, region=region):
+                check("approve_all_undo_finishes", 'FINISHED' in bpy.ops.ed.undo())
+            check("one_undo_reverts_only_the_automatic_program", "Automatic Cube" not in window().scene.objects
+                  and "Approval Cube" in window().scene.objects and window().scene.get("qa_approve_all") == 1)
             check("drawn_text_recorded", all(state["drawn"].values()))
             finish()
             return None

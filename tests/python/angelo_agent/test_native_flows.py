@@ -391,7 +391,7 @@ class FlowCardTests(unittest.TestCase):
         from types import SimpleNamespace
         flow, assets = hero_flow(), library()
         review = FakeReview(flow, plan(flow, evaluate(flow, LibraryIndex(assets), catalog=catalog)))
-        self.call = SimpleNamespace(id="call", name="angelo_flow_run", precondition=review, approval=True,
+        self.call = SimpleNamespace(id="call", chat_id="flow-chat", name="angelo_flow_run", precondition=review, approval=True,
                                     arguments={"flow": "Hero", "expected_revision": None, "scope": "ALL"}, usage_label="Fixture")
 
     def test_approval_card_geometry_and_buttons(self):
@@ -402,7 +402,7 @@ class FlowCardTests(unittest.TestCase):
             self.assertEqual(card[0], "rect")
             for (x, y, w, h), _, _ in hits:
                 self.assertTrue(card[1] <= x and x + w <= card[1] + card[3] and card[2] <= y and y + h <= card[2] + card[4], (width, x, y))
-            self.assertEqual({h[1] for h in hits}, {"flow_toggle", "flow_stop", "approve", "decline", "flow_details"})
+            self.assertEqual({h[1] for h in hits}, {"flow_toggle", "flow_stop", "approve", "approval_all", "decline", "flow_details"})
             self.assertGreater(height, 0)
             detailed, taller = approval_layout(self.call, 16, 800, width, fake_wrap, 20, details=True)
             self.assertGreater(taller, height)
@@ -413,7 +413,7 @@ class FlowCardTests(unittest.TestCase):
         self.call.flow_selection = {"excluded": {"Sheet"}, "stops": {}}
         ops, _ = approval_layout(self.call, 16, 800, 600, fake_wrap, 20)
         self.assertNotIn("approve", {op[2] for op in ops if op[0] == "hit"})
-        self.assertIn("Nothing selected", [op[1] for op in ops if op[0] == "text"])
+        self.assertIn("Nothing selected", " ".join(op[1] for op in ops if op[0] == "text"))
         # The disabled button still answers the pointer with why (canvas_controls.DISABLED).
         self.assertIn(("disabled", "Select at least one step above to run"), {(op[2], op[3]) for op in ops if op[0] == "hit"})
 
@@ -489,6 +489,23 @@ class FlowControllerTests(unittest.TestCase):
         self.assertGreater(call.expires, time.monotonic() + 3500)
         running = [d for k, d in self.events if k == "activity" and d.get("status") == "running"]
         self.assertEqual(running[-1]["result"]["run_id"], "run-1")
+        self.result = {"run_id": "run-1", "status": "DONE", "steps": []}
+        self.controller.pump_events()
+        self.assertEqual(self.answers[0]["status"], "DONE")
+        self.assertFalse(self.controller.media_jobs)
+
+    def test_approve_all_resumes_the_reviewed_flow_once_with_its_selection(self):
+        import angelo_guard_twin
+        from angelo_agent import approval_modes
+        from angelo_agent.controller import ToolDispatchBudget
+        call = self.request()
+        self.assertFalse(self.seen)
+        call.flow_selection = {"excluded": {"Mesh"}, "stops": {"Sheet": False}}
+        angelo_guard_twin.harness(approval_modes.choose, self.controller, approval_modes.ALL)
+        self.controller.pump_tools(self.executor, self.controller.document, budget=ToolDispatchBudget(seconds=60),
+                                   apply_mutation=lambda pending: self.controller.execute_tool(
+                                       pending, self.executor, self.controller.document))
+        self.assertEqual(self.seen, [("angelo_flow_run", True, call.flow_selection)])
         self.result = {"run_id": "run-1", "status": "DONE", "steps": []}
         self.controller.pump_events()
         self.assertEqual(self.answers[0]["status"], "DONE")

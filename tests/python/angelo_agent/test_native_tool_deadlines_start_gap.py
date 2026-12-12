@@ -90,7 +90,7 @@ class StartedTests(unittest.TestCase):
 
     def setUp(self):
         self.call = SimpleNamespace(id="c", epoch=1, generation=2, revoked="", executing=False, committing=False,
-                                    staging=False, mutation_started=False)   # A call has an id: revoking records it.
+                                    staging=False, mutation_started=False, automatic=False, consent_kind="")
         self.host = SimpleNamespace(lock=threading.RLock(), pending={"c": self.call})
         self.fence = SimpleNamespace(epoch=1, generation=2)
 

@@ -18,6 +18,8 @@ APPROVALS = {
     "AUTO_BOUNDED": (n_("Auto · bounded edits"), n_(
         "Auto-approve validated object edits, native sculpt passes and library imports: a free Fab asset is added to "
         "your Fab library and its license accepted. Python trust is separate.")),
+    "APPROVE_ALL": (n_("Approve all"), n_(
+        "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart.")),
     "READ_ONLY": (n_("Read only"), n_("Inspect and discuss the scene; reject every change, including Python.")),
 }
 # Every reasoning effort a runtime may advertise, weakest first (the order ``default_effort`` ranks by).
@@ -121,6 +123,16 @@ def options_widen(arguments):
             return True
     return False
 
+
+def approval_refusal(mode):
+    policy = managed_policy.current()
+    if mode in {"AUTO_BOUNDED", "APPROVE_ALL"} and policy.require_ask_for_edits:
+        return managed_policy.off_reason(policy, "require_ask_for_edits", managed_policy.ASK_REQUIRED)
+    if mode == "APPROVE_ALL" and not policy.allow_auto_approval:
+        return managed_policy.off_reason(policy, "allow_auto_approval", managed_policy.AUTO_APPROVAL_OFF)
+    return None
+
+
 def clean_options(value, mode=None):
     """A chat's effective options, for every reader: dispatch, views and the composer.
 
@@ -129,7 +141,7 @@ def clean_options(value, mode=None):
     back in the person's mode when the policy lifts.
     """
     options = stored_options(value, mode)
-    if options["approval"] == "AUTO_BOUNDED" and managed_policy.current().require_ask_for_edits:
+    if approval_refusal(options["approval"]) is not None:
         options["approval"] = "ASK"
     return options
 

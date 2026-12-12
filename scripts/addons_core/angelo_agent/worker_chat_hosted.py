@@ -110,7 +110,7 @@ def hosted_class(controller_type=Controller):
                 return None
             if self.stop_arrived():
                 return STOPPED
-            if call.automatic and not worker_consent.admit_autonomous(self, call):
+            if call.automatic and (not self._admits() or not worker_consent.admit_autonomous(self, call)):
                 return worker_consent.CONSENT_REVOKED
             return None
 
@@ -180,6 +180,10 @@ def hosted_class(controller_type=Controller):
 
         def _admits(self):
             return not (self.holding or self.held) and self.chat_host is not None
+
+        @property
+        def approve_all(self):
+            return self._admits() and super().approve_all
 
         def _automatic_script(self, call):
             return self._admits() and super()._automatic_script(call)

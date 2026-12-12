@@ -331,7 +331,8 @@ def _travel(start, end, scale):
 # Chat canvas actions whose dispatch reaches a guarded operator: since the grant authority moved into C
 # (doc/angelo/grant_operators.rst, "Authority in C"), only a press the window manager receives mints the ticket, so a
 # suite clicks them through the window (``window_click``), never by calling the canvas's handler itself.
-GRANT_ACTIONS = frozenset({"approve", "review", "script_session_allow", "script_always_allow", "script_remember", "popup_select_model",
+GRANT_ACTIONS = frozenset({"approve", "approval_all", "review", "script_session_allow", "script_always_allow",
+                           "script_remember", "popup_select_model",
                            "popup_custom_model", "popup_effort", "popup_reset", "popup_fast", "popup_enable_fast",
                            "popup_approval", "accept_native_preview",
                            # Read from the add-on's dispatch (test_native_qa_input; 02bfa33's Mac round): the
@@ -356,7 +357,7 @@ GRANT_ACTIONS = frozenset({"approve", "review", "script_session_allow", "script_
                            "welcome_team", "fast", "model", "wf_start", "wf_redo", "wf_parts", "wf_retry",
                            # Media Studio Magnific Finish opens the guarded ANGELO_OT_magnific_finish operator.
                            "sp_mg_finish"})
-AIMED = frozenset({"approve", "review", "script_session_allow", "script_always_allow", "script_remember", "plan_go",
+AIMED = frozenset({"approve", "approval_all", "review", "script_session_allow", "script_always_allow", "script_remember", "plan_go",
                    "plan_chip_stop", "plan_chip_revise"})   # SHIELDED chat controls
 
 

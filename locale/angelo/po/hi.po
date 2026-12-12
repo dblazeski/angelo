@@ -5670,6 +5670,14 @@ msgstr "मंज़ूरियाँ"
 msgid "Approve"
 msgstr "मंज़ूरी दें"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "सभी को मंज़ूरी दें"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "इस चैट में एजेंट के सभी कॉल को मंज़ूरी दें, जिनमें स्क्रिप्ट, फ़ाइल में बदलाव और सशुल्क उपयोग शामिल हैं। पुनः शुरू करने पर बंद हो जाता है।"
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

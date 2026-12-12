@@ -227,7 +227,8 @@ def shown_approvals(controller, hits):
     worker-hosted chat's Approve sends the digest of the card that was on screen, whichever path drew it (A′, C6)."""
     from . import review_again
     from .worker_consent_lead import drew
-    approves = [(rect, value) for rect, action, value in hits if action == "approve"]
+    approves = [(rect, value[1] if action == "approval_all" else value)
+                for rect, action, value in hits if action in {"approve", "approval_all"}]
     for _rect, value in approves:
         call("An Approve's drawn card", drew, controller, value)
         call("An Approve's drawn card", review_again.drew, controller, value)   # Its generation (asked again).

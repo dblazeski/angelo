@@ -438,6 +438,24 @@ class ApprovalTests(Fixture):
         self.assertEqual(self.bpy.approved, [call.id])
         self.finish(chat)
 
+    def test_approve_all_waits_during_a_merge_hold_and_runs_once_on_release(self):
+        chat, call = self.pending_call()
+        self.ask("chat.options", options={"approval": "APPROVE_ALL"})
+        self.ask("chat.consent", epoch=1, grants={"auto": True, "approve_all": "lease"})
+        self.assertTrue(chat.approve_all)
+        self.assertTrue(self.chats.defer(7, self.ask("chat.hold")))
+        self.assertFalse(chat.approve_all)
+        self.chats.pump()
+        self.assertTrue(chat.held)
+        self.assertFalse(chat.approve_all)
+        self.assertIn(call.id, chat.pending)
+        self.assertFalse(self.executor.calls)
+        self.ask("chat.release")
+        self.chats.pump()
+        self.assertEqual(self.bpy.approved, [call.id])
+        self.assertEqual(len(self.executor.calls), 1)
+        self.finish(chat)
+
     def test_a_hold_that_cannot_be_taken_in_time_is_refused_and_not_kept(self):
         chat, call = self.pending_call()
         call.executing = True

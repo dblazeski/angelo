@@ -247,12 +247,13 @@ def draw(state, ui, controller, *, geometry, composer_bottom, composer_height, l
     hold_send = controller.busy and bool(draft.strip() or controller.attachments) and controller.voice is None
     show_mic = show_mic and not hold_send   # Voice can't start during a turn; the arrow takes its place.
     show_chip = bool(connected or ui.ready_connections())  # With nothing connected, the Connect card replaces it.
-    label_approval = {"ASK": n_("Ask for approval"), "READ_ONLY": n_("Read only"), "AUTO_BOUNDED": n_("Approve for me")}[options["approval"]]
+    label_approval = {"ASK": n_("Ask for approval"), "READ_ONLY": n_("Read only"), "AUTO_BOUNDED": n_("Approve for me"),
+                      "APPROVE_ALL": n_("Approve all")}[options["approval"]]
     if options.get("planning"):   # Plan mode is Read only with its own name (plan_mode.rst).
         label_approval = planning_card.T.APPROVAL_LABEL
-    elif controller.trusted_scripts:
+    elif options["approval"] != "APPROVE_ALL" and controller.trusted_scripts:
         label_approval = n_("Trusted scripts")
-    elif controller.always_allow_scripts:   # Auto with the person's Always allow scripts: say scripts run unasked.
+    elif options["approval"] != "APPROVE_ALL" and controller.always_allow_scripts:
         label_approval = n_("Approve for me · scripts allowed")
     full_label = label
     lead = geometry["plus_x"] - 36   # How far a narrow chat moved + (and the approval control) toward its edge.

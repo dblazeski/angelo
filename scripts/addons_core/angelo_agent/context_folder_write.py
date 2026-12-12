@@ -8,7 +8,8 @@ name is taken) and ``UPDATE`` the whole text of an existing one (refused when it
 renames a file, and nothing writes into a reference folder: the working folder is the only target.
 
 **What it may write** (``validate``, ``context_folder_working.WorkingFolder``): a path relative to the working
-folder, at most ``MAX_DEPTH`` names deep, each a plain file or folder name (no hidden name, no repository or
+folder, at most ``MAX_DEPTH`` names deep, each a plain file or folder name (only Approve all allows the
+``files.APPROVE_ALL_FOLDERS`` dot folders, no hidden file name, no repository or
 credential folder however it is spelled, no Windows short name, no character Windows gives a meaning to, no trailing
 dot or space, no device name), ending in one of ``SUFFIXES``; text of at most ``MAX_CHARS`` characters and
 ``MAX_BYTES`` bytes as UTF-8, with no NUL. Up to ``MAX_CREATED`` new files per folder per chat, so a runaway turn
@@ -17,8 +18,8 @@ can't fill the disk. How it reaches the disk, atomically and never outside the w
 **Approval** (``auto_reason``, read by ``auto_reasons.bounded_reason``): creating a document, or updating a file the
 agent created in this chat that nobody changed since (held in C: ``context_folder_grants.Grants.owns``), follows the
 chat's approval mode (Auto: a bounded typed edit, no question). Creating a data or settings file (``CONFIG``) and
-updating any other file always ask the person, in every mode; such an update's run is refused unless their own click
-approved it. The card's Approve runs it with no Undo step, as task memory's notes (``ui.ANGELO_OT_approve``). Results
+updating any other file need approval, supplied by the person's click or the chat's current Approve all consent.
+The card's Approve runs it with no Undo step, as task memory's notes (``ui.ANGELO_OT_approve``). Results
 name the folder and the file relative to it, never a path on the disk, and refusals carry closed codes that say
 nothing ran.
 """
@@ -27,7 +28,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import files, grant_authority
+from . import approval_modes, files, grant_authority
 from .context_folder_working import CHANGED, INSIDE_REFERENCE, MISSING, NO_PUBLISH, Refusal, WorkingFolder  # noqa: F401
 from .ui_text import iface_, n_, plural_
 
@@ -73,7 +74,7 @@ SPEC = {
                     "csv/json/markdown/plain text) in THIS chat's working folder (context_folders: role working): "
                     "CREATE a new file or UPDATE the whole text of one. "
                     "Paths are relative to the working folder. Never deletes, moves or renames; reference folders are "
-                    "read-only. Changing a file that was there before always asks the person."),
+                    "read-only. Changing a file that was there before needs approval."),
     "inputSchema": {"type": "object", "properties": {
         "action": {"enum": list(ACTIONS)}, "path": {"type": "string", "maxLength": 1024},
         "content": {"type": "string", "maxLength": MAX_CHARS}, "folder": {"type": "string", "maxLength": 200},
@@ -92,6 +93,8 @@ def check_path(relative):
     if len(parts) > MAX_DEPTH or any(not part for part in parts):
         raise Refusal("Use a path of at most %d names, with no empty name" % MAX_DEPTH, code="VALIDATION")
     for part in parts:
+        if part in files.APPROVE_ALL_FOLDERS:
+            continue
         folded = unicodedata.normalize("NFKC", part).casefold()
         if part in (".", "..") or folded.startswith(".") or folded in files.BLOCKED or part[-1] in ". " \
                 or folded.split(".")[0].strip() in _DEVICES or len(part.encode("utf-8")) > MAX_NAME \
@@ -177,6 +180,8 @@ def precondition(controller, call):
     from .refusal_codes import RefusalError
     try:
         folder_id, _label, workspace = _target(controller, call.arguments)
+        if (consent := approval_modes.token(controller)) is not None:
+            workspace = workspace.reader(lambda: approval_modes.token(controller) == consent)
         return folder_id, workspace.signature(check_path(call.arguments["path"]))
     except RefusalError:
         raise   # Its own refusal, or a worker's chat's (worker_refusals): coded, path-free, nothing ran.
@@ -225,16 +230,18 @@ def run(controller, call):
             raise Refusal(EXISTS, code=_code(EXISTS))
         if arguments["action"] == "UPDATE" and before == MISSING:
             raise Refusal(MISSING_FILE, code=_code(MISSING_FILE))
-        if arguments["action"] == "UPDATE" and not own_file(controller, call.precondition) and (
-                getattr(call, "automatic", False) or not grant_authority.granting()):
-            raise Refusal(ASKS, code=_code(ASKS))   # Only the person's own click on its card runs it.
-        if arguments["action"] == "CREATE" and Path(arguments["path"]).suffix.lower() in CONFIG and (
-                getattr(call, "automatic", False) or not grant_authority.granting()):
-            raise Refusal(ASKS_CONFIG, code=_code(ASKS_CONFIG))   # As auto_reason says, again at its run (S5).
+        covered = approval_modes.covers(controller, call)
+        approved = covered or not call.automatic and grant_authority.granting()
+        if arguments["action"] == "UPDATE" and not own_file(controller, call.precondition) and not approved:
+            raise Refusal(ASKS, code=_code(ASKS))
+        if arguments["action"] == "CREATE" and Path(arguments["path"]).suffix.lower() in CONFIG and not approved:
+            raise Refusal(ASKS_CONFIG, code=_code(ASKS_CONFIG))
         if arguments["action"] == "CREATE" and store.created_count(chat, folder_id) >= MAX_CREATED:
             raise Refusal(TOO_MANY, code=_code(TOO_MANY))
         if len(arguments["content"].encode("utf-8")) > MAX_BYTES:
             raise Refusal("Write at most %d bytes" % MAX_BYTES, code="LIMIT_EXCEEDED")
+        if covered:
+            workspace = workspace.reader(lambda: approval_modes.covers(controller, call))
         signature = workspace.write_note(check_path(arguments["path"]), arguments["content"], before)
     except RefusalError as error:   # Its own refusal (Refusal), or a worker's chat's (worker_refusals): coded.
         from .refusal_codes import refusal_code

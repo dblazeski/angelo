@@ -84,6 +84,8 @@ def document_changed(controller, document):
     path the chat knew) never reaches this: ``document_identity`` rebinds the chat to it."""
     from . import document_scene, ui_text
     if not controller.document_invalid and not holds_document_work(controller):   # A new chat follows quietly.
+        from . import approval_modes
+        approval_modes.end(controller)
         controller.document = document
         stale_memory(controller, "restart")
         return
@@ -91,6 +93,8 @@ def document_changed(controller, document):
                                         and not document_scene.unattended()):   # Background: no person shows it back.
         return
     controller.document_invalid = True
+    from . import approval_modes
+    approval_modes.end(controller)
     controller._script_consent = None
     stale_memory(controller, "document_change")
     controller.invalidate_native_stages("The Blender document changed; previews and staged jobs were discarded")

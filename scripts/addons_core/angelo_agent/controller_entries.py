@@ -40,13 +40,17 @@ def _holding_modes(original):
                 and grant_guard.inside_agent_code():   # Only the person ends plan mode (plan_mode.rst, "Safety").
             raise grant_guard.Refused()
         if "approval" in changes:   # Auto held in C first (a scope for Auto; Ask and Read only narrow): approval_modes.
-            approval_modes.record(self.state["id"], changes["approval"])
+            approval_modes.record(self.state, changes["approval"])
+            self._approve_all_lead = None
         try:
             return original(self, **changes)
         finally:   # Every route into planning, not only START; keyed on the state, so a failed save still cancels.
             if not planning(current) and planning(self.state.get("options")):
                 from . import planning_controls
                 planning_controls.planning_started(self)
+            if "approval" in changes:
+                from . import worker_trust
+                worker_trust.approval_changed(self)
     return _named(set_options, original)
 
 

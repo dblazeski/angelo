@@ -30,7 +30,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from . import always_allow, grant_authority, reviewed_scripts
+from . import always_allow, approval_modes, grant_authority, reviewed_scripts
 from .chat_settings import clean_options
 from . import grant_guard as _grant_guard  # noqa: E402  (the entry behind a grant: grant_guard.entry)
 
@@ -73,11 +73,18 @@ class TrustedScripts:
     """Consent policy mixed into the existing Controller, never a separate executor."""
     explains_auto = True   # Its Auto decision is the base rule, so a card may say why it asks (approval_wait).
 
-    def _approve_automatically(self, call, executor, document):
+    @property
+    def approve_all(self):
+        return approval_modes.active(self)
+
+    def _approve_automatically(self, call, executor, document, *, approval_consent=None):
         """Angelo's own approval of ``call`` (Auto's bounded edit, a script the person's standing consent covers): in
         its automatic C grant scope, where the approval is recorded in C (controller_entries). Refused while an agent
         script runs, as every automatic decision is (grant_authority.automatic)."""
         from . import grant_authority
+        call.automatic = True
+        call.consent_kind = approval_modes.ALL if approval_consent is not None else self.script_consent_kind(call) or ""
+        call.approval_consent = approval_consent or ""
         return grant_authority.automatic(self.approve_tool, call, executor, document)
 
     @property
@@ -263,6 +270,8 @@ class TrustedScripts:
         asks, so a standing consent can't widen itself or cost the person
         their unsaved work (the card says which).
         """
+        if call.name == "angelo_execute_python" and self.approve_all and not app_supplied(call):
+            return approval_modes.ALL
         if self.reviewed_script_allowed(call):   # The person remembered these exact bytes for this project.
             return "reviewed_script"
         consent = call.script_consent

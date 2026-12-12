@@ -115,7 +115,7 @@ def cards(controller, area, workspace_cards, expanded, state, width, size, line_
                                             approval_wait.reason_text(controller, pending),   # why it asks in Auto,
                                             approval_wait.until_text(pending))))   # then until when it waits.
             ops, card_height = flow_chat.approval_layout(pending, 16, 0, width - 32, flow_wrap, line_height, details,
-                                                         note, view=state)
+                                                         note, view=state, measure=chat_card_draw._measure)
             # Its action row's bottom above the block's (drawn from the block's top; 12 under the card): the pill
             # judges it as painted (approval_wait.action_under).
             row = next((op[1][1] for op in ops if op[0] == "hit" and op[2] == "decline"), None)

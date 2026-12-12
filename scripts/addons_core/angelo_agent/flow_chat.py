@@ -74,7 +74,7 @@ def painted(call, view, geometry):
 
 def offered(call, view, ops, region, scrolls, scale):
     """After ``view`` drew a pending run card: record it when its gate offered Run (an ``approve`` hit)."""
-    if any(op[0] == "hit" and op[2] == "approve" for op in ops):
+    if any(op[0] == "hit" and op[2] in {"approve", "approval_all"} for op in ops):
         painted(call, view, geometry(view, region, scrolls, scale))
 
 
@@ -137,13 +137,15 @@ def detail_text(line):
     return " · ".join((text, *step_transfer(line)))
 
 
-def approval_layout(call, x, top, width, wrap, line_height, details=False, note="", band=None, covers=(), view=None):
+def approval_layout(call, x, top, width, wrap, line_height, details=False, note="", band=None, covers=(), view=None, measure=None):
     """(ops, height) for a pending angelo_flow_run approval. ``details`` adds each step's exact request; ``note`` is
     the muted line saying why it asks in Auto (``approval_wait.reason_text``), under the warning. ``band``: the
     transcript's visible (bottom, top) where the card is drawn; None lays it out alone (its height). ``covers``: what
     is drawn over the transcript after it (the Rules page, the @ list: chat_view's transcript covers). ``view``: the
     chat view drawing it (chat_view._views), whose own choices it shows (``choices``)."""
     review, picked = call.precondition, choices(call, view)
+    from .chat_card_draw import action_rows
+    measure = measure or (lambda label, size: len(label) * size * .55)
     rows, selection = run_lines(review, picked)
     # The decision-card language (chat_card_draw): amber rail, a Needs your approval chip, the action as the title.
     ops, y = [], top - PAD - 22
@@ -227,17 +229,48 @@ def approval_layout(call, x, top, width, wrap, line_height, details=False, note=
     offered = runnable and gate.offered()
     buttons = ((iface_("Run {count}", count=selection["count"]) if runnable else iface_("Nothing selected"), "approve" if offered else None),
                (iface_("Decline"), "decline"), (iface_("Hide details") if details else iface_("Details"), "flow_details"))
-    for index, (label, action) in enumerate(buttons):
-        rect = (x + PAD + 4 + index * 112, y, 104, 30)
+    button_rows, button_height = action_rows(tuple((action, label) for label, action in buttons),
+                                             max(1, width - 2 * PAD - 8), wrap, measure, 12.5)
+    button_top = y + 30
+    for index, ((action, label), (bx, by, bw, bh), labels) in enumerate(button_rows):
+        rect = (x + PAD + 4 + bx, button_top - by - bh, bw, bh)
         # Run is the teal primary, Decline the quiet secondary, Details a text toggle (chat_card_draw's action row).
         fill = (kit.TEAL if action == "approve" else kit.PANEL_HOVER if action == "decline" else kit.PANEL
                 if action else DISABLED)
         ops.append(("rect",) + rect + (fill, 8))
-        ops.append(("text", label, rect[0] + 12, rect[1] + 10, 12.5, kit.INK if action == "approve" else
-                    TEXT if action == "decline" else MUTED, rect[2] - 14))
+        for index_label, text in enumerate(labels):
+            ops.append(("text", text, rect[0] + 14,
+                        rect[1] + (bh + (len(labels) - 1) * 17) / 2 - 4.4 - index_label * 17,
+                        12.5, kit.INK if action == "approve" else TEXT if action == "decline" else MUTED, bw - 28))
         # A disabled button still answers the pointer: the not-allowed cursor and why (canvas_controls).
         ops.append(("hit", rect, action, call.id) if action else
                    ("hit", rect, "disabled", NOTHING_SELECTED if not runnable or index else SCROLL_TO_RUN))
+    y = button_top - button_height
+    from . import approval_modes, chat_cards
+    from .chat_settings import APPROVALS, approval_refusal
+    if approval_refusal(approval_modes.ALL) is None:
+        all_top = y - 12
+        y = all_top
+        room = max(1, width - 2 * PAD - 8)
+        for label, _ in wrap(iface_(APPROVALS["APPROVE_ALL"][1]), room, 11):
+            y -= line_height
+            ops.append(("text", label.rstrip(), x + PAD + 4, y, 11, MUTED, room))
+        labels = [label.rstrip() for label, _ in wrap(iface_("Approve all"), max(1, room - 24), 12.5)]
+        tall = max(30, len(labels) * line_height + 12)
+        y -= tall + 8
+        rect = (x + PAD + 4, y, room, tall)
+        all_gate = disclosure_gate.Gate('flow_approve_all')
+        span = (rect[0], y, room, all_top - y)
+        all_gate.part(offered and disclosure_gate.uncovered(span, covers), rect=span,
+                      clip=None if band is None else (x, band[0], width, band[1] - band[0]))
+        ops.append(("rect",) + rect + (kit.PANEL_HOVER, 8))
+        for index, label in enumerate(labels):
+            ops.append(("text", label, rect[0] + 12, y + tall - 20 - index * line_height, 12.5,
+                        TEXT if all_gate.offered() else MUTED, room - 24))
+        if all_gate.offered():
+            ops.append(("hit", rect, "approval_all", chat_cards.approve_all_target(call)))
+        else:
+            ops.append(("hit", rect, "disabled", SCROLL_TO_RUN if runnable else NOTHING_SELECTED))
     refusal = (view or {}).get("flow_refused", {}).get(call.id)
     for value in wrapped(wrap, iface_(refusal), width - 2 * PAD, 12) if refusal else ():   # Why the last press here
         y -= line_height   # ran nothing: under Run, outside the span its gate measures (Codex r2 SHOULD).

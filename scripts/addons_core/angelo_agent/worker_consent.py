@@ -30,12 +30,12 @@ import hashlib
 import hmac
 import json
 
-from . import grant_authority, worker_values as values
+from . import approval_modes, grant_authority, worker_values as values
 from .chat_settings import clean_options
 from . import grant_guard as _grant_guard  # noqa: E402  (the entry behind a grant: grant_guard.entry)
 
 SCRIPT = "angelo_execute_python"
-GRANTS = ("auto", "scripts", "always_allow")   # What a lease may grant (worker_consent_lead.grants).
+GRANTS = ("auto", "scripts", "always_allow", "approve_all")   # What a lease may grant (worker_consent_lead.grants).
 NONCE_LIMIT = 128
 
 STALE_APPROVAL = ("This call changed after it was shown for approval (its scene binding, arguments or document), so "
@@ -176,6 +176,7 @@ def _hold(controller, lease):
     chat = controller.state["id"]
     grant_authority.mirror(grant_authority.TRUSTED_CHATS, [(chat, "scripts" in lease._tokens)])
     grant_authority.mirror(grant_authority.ALWAYS_ALLOW, [(lease_key(chat), "always_allow" in lease._tokens)])
+    grant_authority.mirror(grant_authority.APPROVE_ALL, [(lease_key(chat), lease.grants().get("approve_all"))])
 
 
 def apply_consent(controller, epoch, grants):
@@ -213,7 +214,7 @@ def apply_consent(controller, epoch, grants):
     return {"epoch": epoch}
 
 
-_KINDS = {"chat_session": "scripts", "always_allow": "always_allow"}
+_KINDS = {"chat_session": "scripts", "always_allow": "always_allow", "APPROVE_ALL": "approve_all"}
 
 
 def _revoke_uncovered(controller, withdrawn):
@@ -224,7 +225,7 @@ def _revoke_uncovered(controller, withdrawn):
     for call in list(controller.pending.values()):
         if not call.automatic:
             continue
-        kind = _KINDS.get(call.consent_kind) if call.name == SCRIPT else None
+        kind = _KINDS.get(call.consent_kind)
         if ("auto" in withdrawn or kind in withdrawn) and revocable(call):
             call.revoked = CONSENT_REVOKED
 
@@ -259,16 +260,28 @@ def admit_autonomous(controller, call):
     if (not isinstance(lease, Lease) or not _arrived_cover(controller, "auto") or not lease.granted_auto()
             or controller._closing
             or _arriving(controller, "consent_arriving") or _arriving(controller, "stop_arrived")
-            or controller.document is None or controller.document_invalid
-            or clean_options(controller.state.get("options"))["approval"] != "AUTO_BOUNDED"):
+            or controller.document is None or controller.document_invalid):
         return False
-    return call.name != SCRIPT or controller.script_consent_kind(call) is not None
+    mode = clean_options(controller.state.get("options"))["approval"]
+    if mode == approval_modes.ALL:
+        nonce = lease.grants().get("approve_all")
+        if (nonce is None or not _arrived_cover(controller, "approve_all")
+                or grant_authority.value(grant_authority.APPROVE_ALL, lease_key(controller.state["id"])) != nonce):
+            return False
+        current = approval_modes.token(controller)
+        return current is not None and (call.consent_kind != approval_modes.ALL or call.approval_consent == current)
+    return mode == approval_modes.AUTO and (call.name != SCRIPT or controller.script_consent_kind(call) is not None)
 
 
 class LeasedConsent:
     """Mixed in before ``Controller`` for a chat hosted in its worker: every standing consent comes from the lease
     (``consent_lease``), none from this process. The window's consent checks run unchanged on top of it."""
     explains_auto = False   # The lease decides what Auto runs here, not the base rule a card's line states.
+
+    @property
+    def approve_all(self):
+        return (self._granted_token("approve_all") is not None and self._lease_may_cover()
+                and super().approve_all)
 
     @property
     def consent_lease(self):
@@ -308,6 +321,8 @@ class LeasedConsent:
 
     def script_consent_kind(self, call):
         from .trusted_scripts import consent_excluded
+        if call.name == SCRIPT and self.approve_all:
+            return approval_modes.ALL
         consent = call.script_consent
         if call.name != SCRIPT or consent is None or consent_excluded(call) or not self._lease_may_cover():
             return None
@@ -337,6 +352,7 @@ class LeasedConsent:
 
 class _NotAScript:
     name = ""
+    consent_kind = ""
 
 
 _NOT_A_SCRIPT = _NotAScript()

@@ -126,6 +126,7 @@ PRICES = {
     ("seedream_api", "dola-seedream-5-0-flash-260915"): {
         "estimate": _seedream_direct("dola-seedream-5-0-flash-260915"), "source": SEEDREAM, "as_of": BYTEPLUS_AS_OF},
     ("tripo_api", "P2-20260801"): {"estimate": _textured(1.10, 1.00), "source": TRIPO},
+    ("tripo_api", "v3.5-20261108"): {"estimate": _textured(0.40, 0.30), "source": TRIPO, "as_of": "2026-12-12"},
     ("tripo_api", "v3.1-20260211"): {
         "estimate": lambda options, references: ((0.30 if options.get("texture", True) else 0.20) if references
                                                  else (0.20 if options.get("texture", True) else 0.10)),

@@ -312,10 +312,17 @@ class MirrorController(Controller):
         """Model, effort, approval mode: shown here at once, sent without waiting (``worker_mirror_ops``); the
         worker's chat changes them and its journal then shows them. A change it refuses says so in the chat."""
         from .chat_settings import stored_options
+        from . import approval_modes
         with self.lock:
+            if "approval" in changes:
+                approval_modes.record(self.state, changes["approval"])
+                self._approve_all_lead = None
             self.state["options"] = stored_options(stored_options(self.state.get("options")) | changes)
         self.version += 1
-        pins.requested(self, ops.submit(self, "chat.options", "options", options=dict(changes)))
+        if self.awaiting_open and self.send_op is None and changes.get("approval") == approval_modes.ALL:
+            pins.unbound_approval(self, approval_modes.ALL)
+        else:
+            pins.requested(self, ops.submit(self, "chat.options", "options", options=dict(changes)))
 
     def set_consent(self, epoch, grants):
         """The standing-consent lease (C6; its semantics are ``worker_consent``'s): answered once applied."""
@@ -325,6 +332,8 @@ class MirrorController(Controller):
         """The lead lets the mirror go: the worker ends its chat (``chat.close``, ``worker_chat_lifecycle``, which hands
         its file back); nothing is written here. The close runs on a thread of its own (``closing``), so the main
         thread never waits on a wedged worker (``worker_mirror_close``)."""
+        from . import approval_modes
+        approval_modes.end(self)
         self._closing = True
         from . import worker_mirror_close
         worker_mirror_close.closing(self.state["id"])

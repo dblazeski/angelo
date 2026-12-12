@@ -5670,6 +5670,14 @@ msgstr "批准"
 msgid "Approve"
 msgstr "批准"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "批准全部"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "批准此聊天中的所有智能体调用，包括脚本、文件更改和付费使用。重启后清除。"
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

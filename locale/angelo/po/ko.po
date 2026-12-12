@@ -5670,6 +5670,14 @@ msgstr "승인"
 msgid "Approve"
 msgstr "승인"
 
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all"
+msgstr "모두 승인"
+
+#. src: angelo_agent/chat_settings.py
+msgid "Approve all agent calls in this chat, including scripts, file changes and paid usage. Clears on restart."
+msgstr "이 채팅의 모든 에이전트 호출을 승인합니다. 스크립트, 파일 변경 및 유료 사용이 포함됩니다. 다시 시작하면 해제됩니다."
+
 #. src: bpy.types.ANGELO_OT_approve
 msgctxt "Operator"
 msgid "Approve Angelo Change"

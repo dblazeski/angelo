@@ -80,27 +80,19 @@ class ANGELO_OT_set_approval(Operator):
         return APPROVALS.get(properties.mode, ("", ""))[1]
 
     def widens(self, context):
-        """Only Auto widens; Ask before changes and Read only narrow, so anything may choose them (grant_guard)."""
+        """Ask before changes and Read only narrow, so anything may choose them (grant_guard)."""
         return self.mode not in {"ASK", "READ_ONLY"}
 
     def execute(self, context):
-        from . import managed_policy
-        if self.mode not in APPROVALS:  # Only the three modes; never a typo read as some other mode.
-            return {'CANCELLED'}
-        policy = managed_policy.current()
-        if self.mode == "AUTO_BOUNDED" and policy.require_ask_for_edits:
-            # RequireAskForEdits: the chat reads as Ask either way (chat_settings.clean_options); say why.
-            self.report({'ERROR'}, shown(managed_policy.off_reason(policy, "require_ask_for_edits",
-                                                                   managed_policy.ASK_REQUIRED)))
+        from . import approval_modes
+        if self.mode not in APPROVALS:
             return {'CANCELLED'}
         controller = get_controller()
         try:
-            controller.set_options(approval=self.mode)
+            approval_modes.choose(controller, self.mode)
         except RuntimeError as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        from . import worker_consent_lead
-        worker_consent_lead.changed()   # Hosted worker chats: returns once a revocation is acknowledged.
         return {'FINISHED'}
 
 
@@ -110,7 +102,11 @@ class ANGELO_MT_approval(Menu):
     def draw(self, context):
         current = clean_options(get_controller().state.get("options"))["approval"]
         for mode, (name, _) in APPROVALS.items():
-            self.layout.operator("angelo.set_approval", text=iface_(name), translate=False, icon='CHECKMARK' if mode == current else 'NONE').mode = mode
+            icon = 'CHECKMARK' if mode == current else 'NONE'
+            if mode == "APPROVE_ALL":
+                self.layout.operator("angelo.approval_policy", text=iface_(name), translate=False, icon=icon).page = "approval"
+            else:
+                self.layout.operator("angelo.set_approval", text=iface_(name), translate=False, icon=icon).mode = mode
         self.layout.separator()
         controller = get_controller()
         self.layout.operator_context = 'INVOKE_DEFAULT'   # Its dialog first: the confirm runs it (a menu would exec).
@@ -130,9 +126,13 @@ class ANGELO_OT_approval_policy(Operator):
     bl_label = "Approval Policy"
     bl_description = "Choose when the agent asks before changing your scene, and whether this chat's scripts are trusted"
     bl_options = {'INTERNAL'}
+    page: StringProperty(options={'SKIP_SAVE'})
 
     def execute(self, context):
         import bpy
+        if self.page == "approval":
+            from . import chat_view
+            return {'FINISHED'} if chat_view.show_popover(context, "approval") else {'CANCELLED'}
         from .script_confinement import ScriptConfined
         try:
             bpy.ops.wm.call_menu(name="ANGELO_MT_approval")

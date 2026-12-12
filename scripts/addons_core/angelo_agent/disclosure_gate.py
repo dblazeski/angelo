@@ -42,6 +42,7 @@ COMMITS = {
     'studio_check_parts': ('studio_workflow_ops', 'draw'),
     'flow_run': ('flow_ui', 'draw'),
     'flow_run_chat': ('flow_chat', 'approval_layout'),
+    'flow_approve_all': ('flow_chat', 'approval_layout'),
     'markup_paid_answer': ('markup_layout', 'layout'),
     'enable_fast': ('chat_fast_confirm', 'draw'),
     'enable_fast_dialog': ('model_picker_ui', 'draw'),   # angelo.toggle_fast's own confirmation (Codex MUST 8).

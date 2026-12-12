@@ -4,10 +4,10 @@
 
 import time
 
-from . import canvas_controls, canvas_rtl, chat_cover_input, chat_fast_confirm, scissor_rect, ui_tokens as tk
+from . import approval_modes, canvas_controls, canvas_rtl, chat_cover_input, chat_fast_confirm, scissor_rect, ui_tokens as tk
 from . import chat_popovers as picker
 from .chat_hit_testing import clip_rect
-from .chat_settings import APPROVALS, adaptive_enabled, clean_options, last_turn_effort, selected_model
+from .chat_settings import APPROVALS, approval_refusal, adaptive_enabled, clean_options, last_turn_effort, selected_model
 from .ui_text import iface_, join
 
 
@@ -78,7 +78,7 @@ def draw(view, state, controller, width, height, ui, context):
         elif kind == "fast_confirm":
             chat_fast_confirm.draw(popup, geometry, explanation, rect, view.text, view.shape, centered, hit, wrap_warning)
         elif kind == "approval":
-            approvals(view, popup, options["approval"], approval_rows, rule, hit)
+            tip = approvals(view, popup, options["approval"], approval_rows, rule, hit)
     if tip:   # A model row's tip shows for keyboard focus too: never handed to the pointer's window tooltip then.
         _cover_tip(view, state, *tip, width, height, keyboard=bool(popup.get("keyboard")))
     if (kind == "controls" and fast_supported and popup.get("hover") == ("popup_fast", None)
@@ -111,6 +111,9 @@ def approval_content(view, controller, approval, width):
 
     w = picker.popup_width(width)
     choices = [(mode, _lines(view, iface_(name), w - 36, 13)) for mode, (name, _) in APPROVALS.items()]
+    for mode, lines in choices:
+        if mode == "APPROVE_ALL":
+            lines.extend(_lines(view, iface_(APPROVALS[mode][1]), w - 36, 13))
     rule = _lines(view, script_rule(controller, approval), w - 26, 11)
     if controller.busy:
         rule = _lines(view, iface_("Applies to queued / future changes"), w - 26, 11) + rule
@@ -149,14 +152,25 @@ class Controls:
         self.focus = picker.key_focus({"popover": popup}) if popup.get("keyboard") else None
         self.stops, self.tip = [], None
 
-    def control(self, rect, action, value=None, *, scrolls=False, highlight=True):
+    def control(self, rect, action, value=None, *, scrolls=False, highlight=True, refusal=None):
         target = (action, value)
         self.stops.append((target, rect, scrolls))
         area = self.popup["layout"]["list_rect"] if scrolls else self.popup["layout"]["rect"]
         visible = clip_rect(rect, area)
         if visible is None:
             return None
-        self.hit(visible, action, value)
+        if refusal is None and action == "popup_approval" and value == approval_modes.ALL and visible != rect:
+            from .approval_disclosure import SCROLL_HINT
+            from .dialog_disclosure import ENLARGE
+            refusal = ENLARGE if rect[3] > area[3] else SCROLL_HINT
+        if refusal is not None:
+            from .display_text import shown
+            hint = shown(refusal)
+            self.hit(visible, "disabled", hint)
+            if self.popup.get("hover") == ("disabled", hint) or self.focus == target:
+                self.tip = (visible, hint)
+        else:
+            self.hit(visible, action, value)
         if highlight and (self.popup.get("hover") == target or self.focus == target):
             self.view.shape(*rect, tk.HIGHLIGHT, 8)
         return visible
@@ -276,11 +290,14 @@ def approvals(view, popup, chosen, rows, rule, hit):
     with scissor_rect.clip(*view._scissor(*geometry["list_rect"])):
         for i, (mode, lines) in enumerate(rows):
             rx, ry, rw, rh = rect = picker.model_row_rect(geometry, i)
-            if not controls.control(rect, "popup_approval", mode, scrolls=True):
+            refusal = approval_refusal(mode) if mode == approval_modes.ALL else None
+            visible = controls.control(rect, "popup_approval", mode, scrolls=True, refusal=refusal)
+            if not visible:
                 continue
+            color = tk.DISABLED_TEXT if refusal or mode == approval_modes.ALL and visible != rect else tk.TEXT
             shown = lines[:max(1, int((rh - 8) / 15))]
             for n, line in enumerate(shown):
-                view.text(line, rx + 8, ry + rh / 2 + (len(shown) - 1) * 7.5 - 5 - n * 15, 13)
+                view.text(line, rx + 8, ry + rh / 2 + (len(shown) - 1) * 7.5 - 5 - n * 15, 13, color)
             if mode == chosen:
                 view.icon("check", rx + rw - 14, ry + rh / 2, tk.TEXT)
         if geometry["footer_scrolls"]:
@@ -289,6 +306,7 @@ def approvals(view, popup, chosen, rows, rule, hit):
         footer()
     controls.finish()
     _scrollbar(view, geometry)
+    return controls.tip
 
 
 def reasoning(view, popup, controller, model, options, hit, reduce_motion):

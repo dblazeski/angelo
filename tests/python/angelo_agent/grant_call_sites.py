@@ -35,6 +35,8 @@ GUARDS = frozenset({"guard", "grant"})   # grant_guard.guard(Cls, ...) and @gran
 
 # "module:function" -> why Angelo's own decision, not a press, may open a grant scope there.
 AUTOMATIC = {
+    "approval_modes:end": "restores a worker mirror's saved mode when its temporary chat consent ends",
+    "approval_modes:inherit_all": "carries the lead's current temporary consent to work for that chat",
     "context_folder_grants:Grants._set_state": "a context folder's state in C (its attach order, created count, legacy "
                                                "mark, the agent's own files) after the person's attach or switch, or "
                                                "after a write of the agent's: refused while agent code runs",

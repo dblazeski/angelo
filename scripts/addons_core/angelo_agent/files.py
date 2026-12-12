@@ -3,6 +3,7 @@
 """Scoped, bounded file tools with anchored effects and versioned recovery."""
 
 from contextlib import ExitStack, contextmanager
+from copy import copy
 import os, stat, sys, uuid  # noqa: E401
 from pathlib import Path
 
@@ -14,20 +15,35 @@ from .checkpoint_filesystem import (_file_info, _open_directory_at, _open_file, 
 from .file_transactions import journaled_file_effect
 
 BLOCKED = {".git", ".ssh", ".aws", ".codex", ".claude", ".env", ".env.local", ".env.production"}
+READ_BLOCKED = BLOCKED | {".hg", ".svn", ".netrc", ".git-credentials", ".gnupg", ".npmrc", ".pypirc",
+                          ".docker", ".kube", ".azure"}
+APPROVE_ALL_FOLDERS = frozenset({".agents", ".scratch"})
 MAX_FILE = 20 * 1024 * 1024
+
+
+def _blocked_folder(name):
+    return name.startswith(".") and name not in APPROVE_ALL_FOLDERS
 
 
 def relative_path(relative):
     """Pure lexical admission, also used when reading durable journal metadata."""
+    supplied = read_relative_path(relative)
+    if any(part.startswith(".") for part in supplied.parts):
+        raise ValueError("Use a non-hidden relative path inside this chat's file workspace")
+    return supplied
+
+
+def read_relative_path(relative):
     if not isinstance(relative, str) or len(relative) > 4096:
         raise ValueError("Use a bounded workspace-relative path")
     supplied = Path(relative or ".")
     # A Windows drive (``C:notes``) or root (``\\notes``) is never relative, though is_absolute() needs both.
-    if (supplied.is_absolute() or supplied.drive or supplied.root or ".." in supplied.parts
-            or any(part.startswith(".") and part != "." for part in supplied.parts)):
+    if supplied.is_absolute() or supplied.drive or supplied.root or ".." in supplied.parts:
         raise ValueError("Use a non-hidden relative path inside this chat's file workspace")
-    if any(part in BLOCKED for part in supplied.parts):
+    if any(part.casefold() in READ_BLOCKED or part.casefold().startswith(".env") for part in supplied.parts):
         raise ValueError("Credential and repository-internal paths aren't available to these file tools")
+    if any(_blocked_folder(part) for part in supplied.parent.parts):
+        raise ValueError("Use a non-hidden relative path inside this chat's file workspace")
     return supplied
 
 
@@ -132,6 +148,19 @@ class Families(dict):
 
 
 class FileWorkspace:
+    read_consent = None
+
+    def reader(self, read_consent):
+        """Keep the original root identity and private folders for this read, including folders since moved."""
+        reader = copy(self)
+        reader.read_consent = read_consent
+        return reader
+
+    def _relative_path(self, relative):
+        if self.read_consent is not None and self.read_consent():
+            return read_relative_path(relative)
+        return relative_path(relative)
+
     def __init__(self, root, excluded=(), own=None):
         """``excluded``: every application-state folder (``private_roots.private_roots``), refused to every file tool
         wherever the workspace is, even when it lies inside one (break-it r2m4c F2). Compared by folder identity
@@ -220,6 +249,8 @@ class FileWorkspace:
         (``subtree_mounts``): whatever path reached it, even one changed after ``path()`` admitted it (break-it r2m4c
         round 3 M-2). The same walk on POSIX descriptors and on Windows' verified handles (round 4 M-3: a handle's
         ``fstat`` is its volume serial and file index); the workspace opened must be the one set up."""
+        if path != self.root and _blocked_folder(path.name):
+            raise ValueError("Use a non-hidden relative path inside this chat's file workspace")
         with ExitStack() as stack:
             current = stack.enter_context(type(self)._open_root(self))   # The class's step, never an instance's.
             if not (type(current) is int or isinstance(current, anchored_windows.WindowsDirectory)):
@@ -311,7 +342,7 @@ class FileWorkspace:
         return _owner_token(folder, path) is not None
 
     def path(self, relative):
-        lexical = self.root / relative_path(relative)
+        lexical = self.root / self._relative_path(relative)
         # A Windows junction is not a symlink to Path.is_symlink(); both are links here.
         if any(part.is_symlink() or part.is_junction() for part in (lexical, *lexical.parents)
                if part.is_relative_to(self.root)):
@@ -321,7 +352,7 @@ class FileWorkspace:
             raise ValueError("File tools cannot follow a link outside the selected workspace")
         self._refuse_private(path)
         self._refuse_convention(path)
-        relative_path(str(path.relative_to(self.root)))
+        self._relative_path(str(path.relative_to(self.root)))
         return path
 
     def precondition(self, name, arguments):
@@ -355,8 +386,13 @@ class FileWorkspace:
                 names.append(entry)
             for name in sorted(names, key=str.lower):
                 if name.startswith("."):
-                    continue
+                    try:
+                        self._relative_path(name)
+                    except ValueError:
+                        continue
                 info = entry_info(folder, name)
+                if stat.S_ISDIR(info.st_mode) and _blocked_folder(name):
+                    continue
                 if (stat.S_ISLNK(info.st_mode) or self._is_private(folder_identity(info), private, path=path / name)
                         or str(path / name) in mounts
                         or (prefixes and _member(prefixes, name))

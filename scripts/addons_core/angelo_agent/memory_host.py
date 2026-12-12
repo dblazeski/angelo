@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Host authority adapter for task notes; no bpy, network or billing calls.
 
-Only an exact live, manually approved memory ToolCall may write notes. Evidence
+Only an exact live, approved memory ToolCall may write notes. Evidence
 comes from real user attachments and the controller's completed invocation
 journal, never assistant text, saved memory, or model-supplied approval flags.
 """
@@ -16,7 +16,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import change_clock, save_failure
+from . import approval_modes, change_clock, save_failure
 from .stale_binding import same as same_binding
 from .chat_settings import clean_options
 from .files import MAX_FILE
@@ -105,7 +105,8 @@ def _live_call(controller, args, executing):
                 or marker.get("document") != repr(controller.document)
                 or marker.get("phase") not in ({"execution_started"} if executing else {"queued", "execution_started"})):
             continue
-        if executing and (call.executing is not True or call.approval is not True or call.automatic is not False):
+        if executing and (call.executing is not True or call.approval is not True
+                          or call.automatic is not False and not approval_modes.covers(controller, call)):
             continue
         matches.append(call)
     if not matches or executing and len(matches) != 1:

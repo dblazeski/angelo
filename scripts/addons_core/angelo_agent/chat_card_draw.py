@@ -22,6 +22,7 @@ from .chat_card_chips import CHIP_GAP, CHIP_H, LEFT
 from .ui_text import iface_, join, n_, plural_
 
 BUTTON_Y, BUTTON_H, ALWAYS_GAP = 26, 30, 40
+SCOPE_SIZE, SCOPE_LINE = 11, 15
 REVIEW_INSET = 64  # approval_review prepares a program's rows at the region width less this.
 UNAVAILABLE = n_("This preview is no longer available. Open Details to see what it did.")
 
@@ -64,6 +65,28 @@ def _footer(always):
     return 16 + BUTTON_Y + BUTTON_H + ALWAYS_GAP * int(always or 0)
 
 
+def action_rows(buttons, width, wrap, measure, size=13, line_height=17):
+    rows, row, x = [], [], 0
+    for button in buttons:
+        w = min(width, max(92, measure(button[1], size) + 28))
+        labels = tuple(line.rstrip() for line, _ in wrap(button[1], max(1, w - 16), size))
+        h = max(BUTTON_H, len(labels) * line_height + 12)
+        if row and x + w > width:
+            rows.append(row)
+            row, x = [], 0
+        row.append((button, x, w, h, labels))
+        x += w + 10
+    if row:
+        rows.append(row)
+    buttons, y = [], 0
+    for row in rows:
+        height = max(item[3] for item in row)
+        for button, x, w, h, labels in row:
+            buttons.append((button, (x, y, w, height), labels))
+        y += height + 10
+    return tuple(buttons), max(0, y - 10)
+
+
 def approval_block(controller, pending, area, width, size, line_height, expanded, state):
     """The transcript block for a pending approval (or None while its rows are being prepared)."""
     from . import approval_wait, chat_cards
@@ -85,8 +108,25 @@ def approval_block(controller, pending, area, width, size, line_height, expanded
               + approval_wait.reason_rows(controller, pending, view.wrap, note_width, size - 1, view._font)
               + approval_wait.until_rows(pending, view.wrap, note_width, size - 1, view._font)
               + tuple(chat_cards.always_allow_rows(controller, pending, view.wrap, note_width, size - 1, view._font)))
-    buttons = chat_cards.standing_rows(chat_cards.always_allow_button(controller, pending), max(92, width - 64))
+    room = max(1, width - 64)
+    wrap = lambda label, width, size: view.wrap(label, width, size, view._font)
+    buttons, standing_height = action_rows(chat_cards.always_allow_button(controller, pending), room, wrap, _measure, 12)
     script = pending.name == "angelo_execute_python"
+    review_first = script and pending.id not in controller.reviewed_calls
+    primary = ((iface_("Review & run once") if review_first else iface_("Run once")) if script else iface_("Approve"))
+    toggle = ((iface_("Hide code") if opened else iface_("Show code")) if script else
+              (iface_("Preparing details…") if preparing else iface_("Hide details")) if opened else iface_("Show details"))
+    from . import approval_modes
+    from .chat_settings import APPROVALS, approval_refusal
+    all_rows = ()
+    action_specs = [("approve", primary, "primary")]
+    if not controller.approve_all and approval_refusal(approval_modes.ALL) is None:
+        all_rows = approval_disclosure.footer_rows(view, iface_(APPROVALS["APPROVE_ALL"][1]), room, SCOPE_SIZE)
+        action_specs.append(("approval_all", iface_("Approve all"), "secondary"))
+    action_specs.extend((("decline", iface_("Decline"), "secondary"), ("review", toggle, "ghost")))
+    action_inset = 24 if any(_measure(label, 13) + 16 > room for _, label, _ in action_specs) else 32
+    actions, action_height = action_rows(action_specs, max(1, width - 2 * action_inset), wrap, _measure)
+    action_bottom = BUTTON_Y + (SCOPE_LINE if all_rows or card.get("disclosure") else 0)
     paid = pending.name in PAID_TOOLS
     attachment = pending.name == "angelo_attachment_file"
     picture = None
@@ -98,13 +138,21 @@ def approval_block(controller, pending, area, width, size, line_height, expanded
     kind = (iface_("Script") if script else iface_("Background job") if pending.name.startswith("angelo_job_")
             else iface_(chip) if chip else None)
     card.update(detail_rows=detail_rows, script=script, preparing=preparing, always_rows=always, mono=mono, paid=paid,
+                all_rows=all_rows,
+                all_target=chat_cards.approve_all_target(pending),
+                actions=actions, action_height=action_height, standing_height=standing_height,
+                action_inset=action_inset, action_bottom=action_bottom,
+                action_under=action_bottom + action_height - actions[0][1][3],
                 asked_again=bool(vars(pending).get("review_generation")), kind=kind, always_button=buttons,
                 picture=picture, attachment=attachment, footer=approval_disclosure.footer_rows(   # Above Approve.
                     view, card.get("disclosure"), note_width, size))
     if "_transcript_text" in card:
         card["_transcript_layout"] = (note_width, size, view._font, view._scale, line_height)
-    height = (_body_height(rows, detail_rows, always, size, line_height) + _footer(len(buttons))
+    height = (_body_height(rows, detail_rows, always, size, line_height) + _footer(False)
+              + action_bottom - BUTTON_Y + action_height - BUTTON_H + (standing_height + 10 if buttons else 0)
               + approval_header(card, title, width, size) + approval_disclosure.footer_height(card, line_height))
+    if all_rows:
+        height += len(all_rows) * SCOPE_LINE + approval_disclosure.GAP
     return ("approval", card, rows, height, pending.id, 0)
 
 
@@ -358,8 +406,7 @@ def draw(role, message, rows, key, top, bottom, ctx):
 
 
 def _draw_approval(message, rows, key, top, bottom, ctx):
-    from . import chat_cards
-    state, controller, width, size, line_height = ctx["state"], ctx["controller"], ctx["width"], ctx["size"], ctx["line_height"]
+    state, width, size, line_height = ctx["state"], ctx["width"], ctx["size"], ctx["line_height"]
     band = ctx["band"]
     _card(bottom, top, width, tk.AMBER)
     picture, extent = message.get("picture"), message.get("picture_size", 0)
@@ -381,24 +428,48 @@ def _draw_approval(message, rows, key, top, bottom, ctx):
     if message["always_rows"]:
         y = _rows(message["always_rows"], 32, y - 10 - line_height + 6, size - 1, line_height, band, tk.MUTED)
     standing = message.get("always_button") or ()
-    for index, row in enumerate(standing):   # Top row first, each ALWAYS_GAP above the next.
-        for button, offset in row:
-            chat_cards.draw_always_allow(key, state, 32 + offset, bottom + BUTTON_Y + ALWAYS_GAP * (len(standing) - index)
-                                         + approval_disclosure.footer_height(message, line_height), button)
-    # Approve, under its disclosure's copy, disabled while that is not whole on screen (approval_disclosure).
-    review_first = message["script"] and key not in controller.reviewed_calls
-    primary = ((iface_("Review & run once") if review_first else iface_("Run once")) if message["script"]
-               else iface_("Approve"))
-    x = (_button(state, 32, bottom + BUTTON_Y, primary, "approve", key, "primary")
-         if approval_disclosure.footer(message, state, key, bottom + BUTTON_Y + BUTTON_H, line_height, size, _view()) and not state.get("approval_pointer")   # The pill holds every grant (chat_covers).
-         else approval_disclosure.withheld(_view(), 32, bottom, BUTTON_Y, BUTTON_H, primary, _measure, width))
-    x = _button(state, x, bottom + BUTTON_Y, iface_("Decline"), "decline", key, "secondary")
-    shown = ("approval", key) in ctx["expanded"]
-    if message["script"]:
-        toggle = iface_("Hide code") if shown else iface_("Show code")
-    else:  # Opened Details that are still being prepared say so; partial rows are never drawn.
-        toggle = (iface_("Preparing details…") if message["preparing"] else iface_("Hide details")) if shown else iface_("Show details")
-    _button(state, x, bottom + BUTTON_Y, toggle, "review", key, "ghost")
+    actions_top = bottom + message["action_bottom"] + message["action_height"]
+    all_footer = dict(disclosure=bool(message["all_rows"]), footer=message["all_rows"])
+    footer_top = actions_top + approval_disclosure.footer_height(message, line_height)
+    all_offered = approval_disclosure.footer(all_footer, state, "approval_all/" + key, footer_top,
+                                              SCOPE_LINE, SCOPE_SIZE, _view()) and not state.get("approval_pointer")
+    standing_top = (actions_top + approval_disclosure.footer_height(message, line_height)
+                    + approval_disclosure.footer_height(all_footer, SCOPE_LINE)
+                    + (message["standing_height"] + 10 if standing else 0))
+    from .grant_guard import SHIELDED
+    for button, (x, offset, w, h), labels in standing:
+        rect = (32 + x, standing_top - offset - h, w, h)
+        value = button[2] if len(button) > 2 else key
+        held = button[0] in SHIELDED and state.get("approval_pointer")
+        _action_button(state, rect, labels, button[0], value, "secondary", not held, 12)
+    offered = approval_disclosure.footer(message, state, key, actions_top, line_height, size, _view()) and not state.get("approval_pointer")
+    for button, (x, offset, w, h), labels in message["actions"]:
+        action, _, kind = button
+        enabled = offered and all_offered if action == "approval_all" else action != "approve" or offered
+        value = message["all_target"] if action == "approval_all" else key
+        rect = (message["action_inset"] + x, actions_top - offset - h, w, h)
+        _action_button(state, rect, labels, action, value, kind, enabled)
+    if (message["all_rows"] or message.get("disclosure")) and (not offered or not all_offered):
+        hint = iface_(approval_disclosure.SCROLL_HINT)
+        if _measure(hint, 11) <= width - 64:
+            _view().text(hint, 32, bottom + 20, 11, tk.MUTED)
+
+
+def _action_button(state, rect, labels, action, value, kind, enabled=True, size=13):
+    view = _view()
+    x, y, w, h = rect
+    if kind != "ghost":
+        view.shape(*rect, tk.TEAL if enabled and kind == "primary" else tk.LINE, 8)
+        if kind != "primary" or not enabled:
+            view.shape(x + 1, y + 1, w - 2, h - 2, tk.PANEL_HOVER, 7)
+    color = (tk.INK if kind == "primary" else tk.MUTED if kind == "ghost" else tk.TEXT) if enabled else tk.DISABLED_TEXT
+    for index, label in enumerate(labels):
+        view.text(label, x + (w - _measure(label, size)) / 2,
+                  y + (h + (len(labels) - 1) * 17) / 2 - size * .35 - index * 17, size, color)
+    if enabled:
+        state["hits"].append((rect, action, value))
+    else:
+        state["hits"].append((rect, "disabled", approval_disclosure.SCROLL_HINT))
 
 
 def _count_chips(counts):

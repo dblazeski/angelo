@@ -176,10 +176,11 @@ def _unmerged(chat):
 
 def _may_start(chat):
     from .chat_settings import clean_options
+    from . import approval_modes
     if getattr(chat, "external_client", ""):
         return False   # A connected app's conversation: only its app starts a turn (controller_external).
     approval = clean_options(chat.state.get("options"))["approval"]
-    return approval == "AUTO_BOUNDED" or (approval == "ASK" and ASK_TURNS)
+    return approval == "AUTO_BOUNDED" or (approval == "ASK" and ASK_TURNS) or approval_modes.active(chat)
 
 
 def event_merge(controller, arguments):

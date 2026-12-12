@@ -160,6 +160,7 @@ BASE_SPECS = {
                   "base_url": "https://openapi.tripo3d.ai/v3", "probe": "/account/balance", "kind": "3D",
                   "docs": "https://developers.tripo3d.ai/en/docs/changelog",
                   "models": [_model("P2-20260801", "Tripo P2", default=True),
+                             _model("v3.5-20261108", "Tripo H3.5 Preview"),
                              _model("v3.1-20260211", "Tripo 3.1")]},
     "meshy_api": {"group": GENAI, "provider": "MESHY", "method": "API_KEY", "runtime": None, "name": "Meshy 3D",
                   "base_url": "https://api.meshy.ai", "probe": "/openapi/v1/balance", "kind": "3D",
