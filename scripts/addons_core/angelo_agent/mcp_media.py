@@ -363,7 +363,7 @@ def generate(binding, kind, model, prompt, options, references, directory, emit,
         from . import tripo_mcp
         return tripo_mcp.generate(client, binding, model, prompt, references, directory, emit, cancel,
                                   transport, poll_interval, timeout, check)
-    tools = mcp_sessions.tools_for(binding.connection_id)
+    tools = mcp_sessions.cached_tools(binding.connection_id)
     if not tools:
         client.initialize()
         tools = client.list_tools()
@@ -446,7 +446,7 @@ def follow(binding, task_record, directory, emit, cancel, transport=request_byte
         raise GenerationError(n_("Saved MCP task record is invalid"))
     spec = spec_for(binding.mode)
     client = McpClient(spec["mcp_url"], spec["mcp_hosts"], binding._tokens, transport=mcp_transport)
-    tools = mcp_sessions.tools_for(binding.connection_id) or (client.initialize(), client.list_tools())[1]
+    tools = mcp_sessions.cached_tools(binding.connection_id) or (client.initialize(), client.list_tools())[1]
     if "settings" in task_record:
         from . import tripo_mcp
         return tripo_mcp.follow(client, tools, binding, task_record, directory, emit, cancel, transport, poll_interval, timeout)
@@ -468,7 +468,7 @@ def list_scenario_models(binding, *, project_id="", mcp_transport=None):
     """List Scenario Studio private LoRA and public image models over Scenario's MCP connection."""
     spec = spec_for(binding.mode)
     client = McpClient(spec["mcp_url"], spec["mcp_hosts"], binding._tokens, transport=mcp_transport)
-    tools = mcp_sessions.tools_for(binding.connection_id)
+    tools = mcp_sessions.cached_tools(binding.connection_id)
     if not tools:
         client.initialize()
         tools = client.list_tools()
