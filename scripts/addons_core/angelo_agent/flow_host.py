@@ -22,7 +22,7 @@ import time
 import bpy
 from bpy.utils import previews as bpy_previews
 
-from . import flow_capture, flow_nodes, flow_split_host, flow_tree, edit_tool_hold, app_hooks
+from . import flow_capture, flow_nodes, flow_split_host, flow_tree, edit_tool_hold, app_hooks, folder_rules, project_media, flow_templates
 from .studio_state import MEDIA_KINDS
 from .flow_fanout import expand_parts, part_summaries
 from .flow_graph import LibraryIndex, connection_needs, evaluate, request_for
@@ -72,9 +72,11 @@ def asset_title(identity):
 
 # --- Evaluation cache --------------------------------------------------------
 
-def evaluate_tree(tree, index=None, definition=None):
+def evaluate_tree(tree, index=None, definition=None, *, model_options=None):
     """(expanded flow, states) of a tree now. Raises FlowError for a tree that can't be read."""
     definition = definition or flow_tree.tree_flow(tree)
+    if flow_templates.runs_in_chat(tree):
+        model_options = project_media.DETAILED
     recipes = {}
     for node in tree.nodes:
         if node.bl_idname == flow_tree.SUBFLOW_NODE and node.recipe and node.recipe.name not in recipes:
@@ -86,7 +88,7 @@ def evaluate_tree(tree, index=None, definition=None):
             recipes[node.recipe.name] = recipe if flow_tree.recipe_interface(node.recipe) else dict(recipe, recipe=None)
     flow = expand(definition, recipes)
     index = index or LibraryIndex(library().assets)
-    context = dict(catalog=catalog, captures=per_step(tree, "capture_asset", ("SCENE_CAPTURE",)),
+    context = dict(catalog=catalog, model_options=model_options, captures=per_step(tree, "capture_asset", ("SCENE_CAPTURE",)),
                    last_keys=per_step(tree, "last_key", GENERATOR_TYPES), splits=flow_split_host.stored_splits(tree))
     states = evaluate(flow, index, **context)
     # Per-part steps expand once their sheet is split (flow_fanout); evaluate again with their parts.
@@ -96,20 +98,22 @@ def evaluate_tree(tree, index=None, definition=None):
     return flow, states
 
 
-def refresh(tree, index=None):
+def refresh(tree, index=None, *, model_options=None):
     try:
         definition = flow_tree.tree_flow(tree)
-        flow, states = evaluate_tree(tree, index, definition)
-        _cache[tree.name] = {"definition": definition, "flow": flow, "states": states,
+        flow, states = evaluate_tree(tree, index, definition, model_options=model_options)
+        entry = {"definition": definition, "flow": flow, "states": states,
                              "subflows": subflow_summaries(flow, states), "parts": part_summaries(flow, states),
                              "error": None, "at": time.monotonic(),
                              "recipe_problem": flow_tree.recipe_problem(tree),
                              "needs": connection_needs(flow, catalog, connected=connected_kinds())}
     except FlowError as error:
-        _cache[tree.name] = {"definition": None, "flow": None, "states": {}, "subflows": {}, "parts": {},
+        entry = {"definition": None, "flow": None, "states": {}, "subflows": {}, "parts": {},
                              "error": str(error), "at": time.monotonic()}
-    _dirty.discard(tree.name)
-    return _cache[tree.name]
+    if model_options is None:
+        _cache[tree.name] = entry
+        _dirty.discard(tree.name)
+    return entry
 
 
 def cached(name):
@@ -144,7 +148,9 @@ def subflow_summary(tree, name):
 
 def set_chosen(tree, name, asset_id):
     """Set a generator step's chosen output (only its current outputs are allowed)."""
-    entry = refresh(tree)
+    asset = library().assets.get(asset_id)
+    options = asset.get("options") if asset else None
+    entry = refresh(tree, model_options=options if options == project_media.DETAILED else None)
     state = entry["states"].get(name)
     if not state or "outputs" not in state:
         raise FlowError(f"'{name}' isn't a generator step in this flow")
@@ -220,8 +226,10 @@ binding_scopes, BINDING_REFUSED = flow_binding.binding_scopes, flow_binding.BIND
 class StudioFlowHost:
     """``FlowRun`` adapter over the Media Studio library and jobs."""
 
-    def __init__(self, tree_name):
+    def __init__(self, tree_name, controller=None):
         self.tree_name = tree_name
+        self.controller = controller
+        self.rules = folder_rules.snapshot(controller)
 
     def tree(self):
         tree = bpy.data.node_groups.get(self.tree_name)
@@ -236,7 +244,7 @@ class StudioFlowHost:
         flow_binding.check(line)   # Before anything else about a ready step (flow_binding.check).
 
     def request(self, line):
-        flow, states = evaluate_tree(self.tree())
+        flow, states = evaluate_tree(self.tree(), model_options=project_media.flow_options(self.rules))
         return request_for(flow, states, line["node"])
 
     def next_variant(self, key):
@@ -246,9 +254,11 @@ class StudioFlowHost:
     def start(self, line, spec, key, variant):
         from .studio_agent import StudioAgent
         from . import ui
+        if self.controller is not None and line["type"] == "GENERATE_3D":
+            folder_rules.check(self.controller, self.rules)
         store, workers = library(), jobs()
         agent = StudioAgent(store, workers, lambda: [e for k in MEDIA_KINDS for e in catalog_entries(k)],
-                            ui.generation_binding, None, None, None)
+                            ui.generation_binding, self.controller, None, None)
         references = [{"source": "ASSET" if kind == "asset" else "URL", "id": value} for kind, value in spec["references"]]
         args = {"connection_id": spec["connection_id"], "model": spec["model"], "prompt": spec["prompt"],
                 "options": spec["options"], "references": references}
@@ -259,21 +269,21 @@ class StudioFlowHost:
                         options=fal_models.fitted_options(spec["model"], mode, spec["options"]))
         choice, binding, options, refs = agent.generation(args)
         flow_binding.check_sent(line, binding)   # The very binding the job gets: the approved one, or nothing.
-        if workers.closed or len(workers.active) >= 4:
+        if self.capacity() <= 0:
             raise FlowError("Media Studio is already running four generations; wait for one to finish")
         tree = self.tree()
         from .studio_agent_video import reference_list, video_price
         kind = GENERATOR_KINDS[RUNS_AS[line["type"]]]
-        from .studio_agent_3d import model_price
+        from .studio_agent_3d import model_metadata
         extra = ({"price": video_price(choice, options, refs)} if kind == "VIDEO"
-                 else {"price": model_price(choice, options, refs)} if kind == "3D" else {})
+                 else model_metadata(choice, options, refs) if kind == "3D" else {})
         asset = store.add(kind, spec["prompt"], choice["name"], choice["connection"], flow_folder(store, tree.name), mode=choice["mode"],
                           model_id=choice["id"], options=options, reference_names=[r["name"] for r in reference_list(refs)], **extra,
                           lineage={"source": "flow", "flow_id": flow_tree.flow_id(tree), "flow": tree.name,
                                    "node": line["node"], "key": key, "variant": variant,
                                    "reference_ids": [value for kind_, value in spec["references"] if kind_ == "asset"]})
         try:
-            workers.start(asset, binding, options, refs)
+            project_media.start(workers, self.controller, asset, binding, options, refs)
         except Exception:
             store.update(dict(asset, status="failed", error="Job could not start; no automatic retry"))
             raise
@@ -283,11 +293,10 @@ class StudioFlowHost:
         return library().assets.get(identity)
 
     def capacity(self):
-        workers = jobs()
-        return 0 if workers.closed else 4 - len(workers.active)
+        return jobs().capacity()
 
     def chosen(self, node, key):
-        _, states = evaluate_tree(self.tree())
+        _, states = evaluate_tree(self.tree(), model_options=project_media.flow_options(self.rules))
         state = states.get(node) or {}
         return state.get("chosen") if state.get("key") == key else None
 
@@ -302,13 +311,13 @@ def flow_folder(store, flow_name):
     return existing or store.folder(name)["id"]
 
 
-def start_run(tree, selection, owner, scopes=None):
+def start_run(tree, selection, owner, scopes=None, *, controller=None):
     """Start the approved ``now`` lines of a selection. The caller has the user's consent. ``scopes``: each line's
     binding scope when the person approved it (``binding_scopes``); taken now when the start is the approval itself."""
     if scopes is None:
         scopes = binding_scopes(selection["now"])
 
-    run = FlowRun(tree.name, selection["now"], StudioFlowHost(tree.name), later=selection["later"],
+    run = FlowRun(tree.name, selection["now"], StudioFlowHost(tree.name, controller), later=selection["later"],
                   stops=selection["stops"], scopes=scopes)
     _runs[run.id] = {"run": run, "tree": tree.name, "owner": owner, "flow_id": flow_tree.flow_id(tree)}
     flow_binding.started(_runs[run.id]["flow_id"], run.id)

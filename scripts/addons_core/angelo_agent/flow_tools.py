@@ -13,8 +13,9 @@ model input.
 
 import bpy
 
-from . import flow_host, flow_nodes, flow_prices, flow_steps, flow_tree
-from .flow_graph import check_selection, plan, select
+from . import flow_host, flow_nodes, flow_prices, flow_steps, flow_templates, flow_tree, folder_rules, project_media
+from .refusal_codes import RefusalError
+from .flow_graph import _hash, check_selection, plan, select
 from .flow_spec import FlowError, apply_edit, revision
 from .flow_tool_spec import validate_flow_tool
 from .studio_agent import StudioPending
@@ -89,16 +90,71 @@ def _compact_states(flow, states):
     return result
 
 
-def _estimate(flow, states):
+def _project_plan(controller, run_plan, states, *, tree=None):
+    from . import ui
+    settings = folder_rules.policy(controller) if controller else None
+    if flow_templates.runs_in_chat(tree) and not (settings and settings.get("reference_model")):
+        raise FlowError("Run this flow in a chat with the Gemini and Tripo AGENTS.md rules enabled.")
+    if settings and settings.get("image_background"):
+        for item in run_plan["lines"]:
+            if item["type"] == "GENERATE_IMAGE":
+                image = flow_host.catalog(item["connection_id"], item["model"])
+                project_media.require_image(image, item["options"])
+    lines = [line for line in run_plan["lines"] if line["type"] == "GENERATE_3D"]
+    if not lines:
+        return
+    for line in lines:
+        connection = line["connection_id"]
+        if line["action"] == "REUSE" or line["count"] < line["variants"]:
+            for identity in states[line["node"]].get("outputs", []):
+                project_media.verify_output(flow_host.library(), identity, settings, connection, controller=controller)
+        if not settings:
+            continue
+        choice = flow_host.catalog(connection, line["model"])
+        if not project_media.eligible(choice):
+            raise FlowError(project_media.REQUIRED)
+        line["options"] = project_media.required_options(choice, ui.generation_binding(connection), line["options"])
+        if settings.get("reference_model") and line["action"] == "GENERATE":
+            references = line["approval"]["references"]
+            if len(references) != 1:
+                raise FlowError(project_media.REFERENCE_REQUIRED)
+            kind, value = references[0]
+            if kind == "asset":
+                project_media.reviewed_image(controller, flow_host.library(), value)
+            elif kind == "run":
+                upstream = next(item for item in run_plan["lines"] if item["node"] == value)
+                upstream["review_required"] = True
+            else:
+                raise FlowError(project_media.REFERENCE_REQUIRED)
+        if choice.get("mcp"):
+            from . import mcp_sessions, tripo_mcp
+            if line["action"] == "GENERATE":
+                tripo_mcp.require_tools(mcp_sessions.tools_for(connection), line["approval"]["references"])
+            line["credit_each"] = project_media.MCP_CREDITS
+            line["price_each"] = None
+        else:
+            line["price_each"] = flow_prices.price(line)
+        line["account"] += project_media.NOTE
+    if settings:
+        run_plan["digest"] = _hash([run_plan["digest"], [(l["node"], l["options"], l["price_each"], l.get("credit_each")) for l in lines]])
+
+
+def _estimate(flow, states, controller, *, tree=None):
     run_plan = plan(flow, states, price=flow_prices.price)
+    try:
+        _project_plan(controller, run_plan, states, tree=tree)
+    except RefusalError as error:
+        return {"error": str(error)}
     selection = select(run_plan, flow, stops={})
-    later = select(run_plan, flow, stops={line["node"]: False for line in run_plan["lines"]})
-    return {"paid_generations": later["count"], "estimate": flow_prices.describe(later["total"], later["unknown_prices"],
-                                                                          flow_prices.prices_as_of(later["now"])),
+    lines = selection["now"] + selection["later"]
+    estimate = flow_prices.describe(selection["total"] + selection["later_total"],
+                                    selection["unknown_prices"] + selection["later_unknown"],
+                                    flow_prices.prices_as_of(lines), lines)
+    return {"paid_generations": sum(line["count"] for line in lines), "estimate": estimate,
             "first_card": selection["count"]}
 
 
-def precondition(window, name, arguments):
+def precondition(window, name, arguments, *, controller=None):
     args = validate_flow_tool(name, arguments)
     if name == "angelo_flow_inspect":
         return None
@@ -109,12 +165,13 @@ def precondition(window, name, arguments):
         apply_edit(flow_tree.tree_flow(tree) if tree else {}, args, flow_steps.recipe_interfaces())
         return current
     if name == "angelo_flow_choose":
-        state = flow_host.refresh(tree)["states"].get(args["node"]) or {}
+        state = flow_host.refresh(tree, model_options=project_media.flow_options(folder_rules.snapshot(controller)))["states"].get(args["node"]) or {}
         if args["asset_id"] not in state.get("outputs", []):
             raise FlowError(f"That asset isn't a current output of '{args['node']}'; inspect the flow")
+        project_media.choose(controller, flow_host.library(), args["asset_id"])
         return current, args["asset_id"]
     from .flow_ui import build_plan
-    flow, run_plan = build_plan(tree, window, args["scope"], args.get("node"))
+    flow, run_plan = build_plan(tree, window, args["scope"], args.get("node"), controller=controller)
     review = FlowReview(tree.name, flow, run_plan,
                         flow_host.binding_scopes([l for l in run_plan["lines"] if l["action"] == "GENERATE"]))
     check_selection(review.selection())
@@ -127,18 +184,27 @@ def usage_label(review):
 
 
 def _run_timeout(lines):
+    from .studio_generation import StudioJobs
     depth, nodes = {}, {line["node"]: line for line in lines}
     def level(name):
         if name not in depth:
             depth[name] = 1 + max((level(u) for u in nodes[name]["depends_on"] if u in nodes), default=0)
         return depth[name]
-    return min(MAX_RUN_SECONDS, 300 + RUN_STEP_SECONDS * max((level(n) for n in nodes), default=1))
+    waves, used = {}, {}
+    for line in lines:
+        stage = level(line["node"])
+        if used.get(stage, 0) + line["count"] > StudioJobs.MAX_JOBS:
+            used[stage] = 0
+        if not used.get(stage):
+            waves[stage] = waves.get(stage, 0) + 1
+        used[stage] = used.get(stage, 0) + line["count"]
+    return min(MAX_RUN_SECONDS, 300 + RUN_STEP_SECONDS * max(1, sum(waves.values())))
 
 
 def execute(controller, window, name, arguments):
     args = validate_flow_tool(name, arguments)
     if name == "angelo_flow_inspect":
-        return _inspect(args.get("flow"))
+        return _inspect(args.get("flow"), controller)
     if name == "angelo_flow_build":
         tree = _tree(args["flow"], required=False)
         _check_revision(tree, args["expected_revision"])
@@ -151,7 +217,7 @@ def execute(controller, window, name, arguments):
                 bpy.data.node_groups.remove(tree)
                 raise FlowError("Angelo couldn't use that flow name; choose another")
         flow_tree.write_flow(tree, flow)
-        entry = flow_host.refresh(tree)
+        entry = flow_host.refresh(tree, model_options=project_media.flow_options(folder_rules.snapshot(controller)))
         result = {"flow": tree.name, "revision": revision(entry["definition"]), "created": created,
                   "nodes": _compact_states(entry["flow"], entry["states"]), "generated": 0, "blender_undoable": True}
         if created:
@@ -163,8 +229,9 @@ def execute(controller, window, name, arguments):
     if name == "angelo_flow_choose":
         _check_revision(tree, args["expected_revision"])
         from .flow_ui import choose
+        project_media.choose(controller, flow_host.library(), args["asset_id"])
         choose(tree, args["node"], args["asset_id"])
-        entry = flow_host.refresh(tree)
+        entry = flow_host.refresh(tree, model_options=project_media.flow_options(folder_rules.snapshot(controller)))
         return {"flow": tree.name, "revision": revision(entry["definition"]), "node": args["node"], "chosen": args["asset_id"],
                 "nodes": _compact_states(entry["flow"], entry["states"]), "generated": 0, "blender_undoable": True}
     # angelo_flow_run: the controller re-checked this precondition after approval.
@@ -174,15 +241,15 @@ def execute(controller, window, name, arguments):
         raise FlowError("A flow run needs the approval card from this chat; nothing ran")
     selection = review.selection(getattr(call, "flow_selection", None))
     check_selection(selection)
-    run = flow_host.start_run(tree, selection, owner="chat:" + call.id, scopes=review.scopes)
+    run = flow_host.start_run(tree, selection, owner="chat:" + call.id, scopes=review.scopes, controller=controller)
     return FlowPending(run, _run_timeout(selection["now"]))
 
 
-def _inspect(name):
+def _inspect(name, controller=None):
     if not name:
         flows = []
         for tree in flow_host.flow_trees()[:50]:
-            entry = flow_host.refresh(tree)
+            entry = flow_host.refresh(tree, model_options=project_media.flow_options(folder_rules.snapshot(controller)))
             definition = entry["definition"]
             item = {"flow": tree.name, "revision": revision(definition) if definition else None,
                     "nodes": len(definition["nodes"]) if definition else 0,
@@ -198,7 +265,7 @@ def _inspect(name):
             result["saved_recipes"] = [dict(interface, name=n) for n, interface in saved[:50]]
         return result
     tree = _tree(name)
-    entry = flow_host.refresh(tree)
+    entry = flow_host.refresh(tree, model_options=project_media.flow_options(folder_rules.snapshot(controller)))
     if entry["error"]:
         return {"flow": tree.name, "error": entry["error"]}
     flow, definition = entry["flow"], entry["definition"]
@@ -216,7 +283,7 @@ def _inspect(name):
     result = {"flow": tree.name, "revision": revision(definition), "nodes": nodes,
               "links": [f"{l['from']} -> {l['to']}.{l['input']}" for l in definition["links"]],
               "running": [run.id for run in flow_host.active_runs(tree.name)],
-              "cost": _estimate(flow, entry["states"])}
+              "cost": _estimate(flow, entry["states"], controller, tree=tree)}
     if definition.get("recipe"):
         result["recipe"] = definition["recipe"]
     return result

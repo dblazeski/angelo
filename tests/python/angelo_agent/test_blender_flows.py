@@ -148,7 +148,8 @@ def account(provider, name):
 
 
 def call_for(review, arguments, choices=None):
-    return SimpleNamespace(id="fixture-call-" + str(len(calls)), name="angelo_flow_run", precondition=review, approval=True,
+    return SimpleNamespace(id="fixture-call-" + str(len(calls)), chat_id="fixture-chat", name="angelo_flow_run",
+                           precondition=review, approval=True,
                            arguments=arguments, usage_label=flow_tools.usage_label(review),
                            flow_selection=choices or {"excluded": set(), "stops": {}})
 

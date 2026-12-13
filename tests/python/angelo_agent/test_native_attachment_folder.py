@@ -269,7 +269,8 @@ class MainThreadTests(Folder):
 
     def assert_imported(self, pump=None):
 
-        def bring_in(result, chat, *, target):
+        def bring_in(result, chat, *, target, controller):
+            self.assertIs(controller, self.chat)
             self.assertEqual(attachment_file.own_copy(result["_copy"], chat).read_bytes(), STL)
             self.assertEqual(chat, self.copies.name)
             self.assertIs(target.require_window(), self.window)

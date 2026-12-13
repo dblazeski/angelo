@@ -21,7 +21,7 @@ import bpy
 from bpy.types import Operator
 
 from .input_policy import modal_options
-from . import live_windows, scissor_rect
+from . import flow_templates, live_windows, scissor_rect
 from .flow_spec import GENERATOR_TYPES as GENERATORS
 from .ui_text import iface_, n_, plural_
 
@@ -206,14 +206,14 @@ def status(tree):
     return flow_open.size_text(tree), False
 
 
-def layout(width, height, scale, measure, title, running=False, link=True, steps=True, line=""):
+def layout(width, height, scale, measure, title, running=False, link=True, steps=True, line="", run_label=RUN):
     """The bar's rectangles in region pixels (y up): baselines, right-aligned Stop/Add step/Run all (none on the start
     page, ``steps`` False: uiux CW-5) and the Media Studio ``link``, unlabelled if the title or ``line`` won't fit."""
     s = scale
     bar = (0, height - HEIGHT * s, width, HEIGHT * s)
     y = bar[1] + (HEIGHT - BUTTON_H) / 2 * s
     specs = (([("stop", iface_(STOP), "ghost")] if running else []) + [
-        ("add", iface_(ADD), "secondary"), ("run", iface_(RUN), "primary")]) if steps else []
+        ("add", iface_(ADD), "secondary"), ("run", iface_(run_label), "primary")]) if steps else []
     buttons, right = [], width - PAD * s
     for action, label, style in reversed(specs):
         w = measure(label, SIZE * s) + 36 * s
@@ -275,7 +275,8 @@ def paint(state, region, s, tree, line="", problem=False, running=False):
             hits += flow_start.draw(region, s, state)
         title = flow_label(tree.name) if tree else iface_("Generation Flows")
         plan = layout(region.width, region.height, s, lambda text, size: chat_view.measure(text, size, scale=1.0),
-                      title, running, steps=tree is not None, line=line)
+                      title, running, steps=tree is not None, line=line,
+                      run_label=flow_templates.RUN_IN_CHAT if flow_templates.runs_in_chat(tree) else RUN)
         x, y, w, h = plan["bar"]
         chat_view.shape(x, y, w, h, kit.CARD)
         chat_view.shape(x, y, w, max(1, s), kit.LINE)

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts/addons_core"))
-from angelo_agent import project_rules, project_rules_host as host  # noqa: E402
+from angelo_agent import context_folder_host as folders, folder_rules, project_rules, project_rules_host as host, rules_sheet  # noqa: E402
 import angelo_guard_twin  # noqa: E402  (suite_isolation's stand-in for C's _angelo_guard)
 
 angelo_guard_twin.stand_in_for_the_person(globals())   # Its tests save and decide rules as the person does.
@@ -73,6 +73,81 @@ class HostTests(unittest.TestCase):
         text[host.MARK] = 1
         self.texts.append(text)
         return text
+
+    def working(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.controller.store = SimpleNamespace(directory=Path(self.ui.state_directory()))
+        self.controller.state = {"id": "rules-chat", "options": {"approval": "APPROVE_ALL"}}
+        self.controller.version = 0
+        root = Path(scratch.name).resolve() / "work"
+        root.mkdir()
+        folders.attach(self.controller, root)
+        return root / "AGENTS.md"
+
+    def test_working_folder_review_binds_all_text_and_the_selected_grant(self):
+        path = self.working()
+        body = "Use metres.\n" * 430 + "Final instruction."
+        path.write_text(body)
+        chat, state = self.controller, {}
+        host.apply(self.ui, chat)
+        host.apply(self.ui, chat)
+        self.assertEqual(chat.rules, "")
+        self.assertEqual(len(chat.rows), 1)
+        self.assertTrue(chat.rows[0][1]["person_only"])
+        rules_sheet.open_sheet(state, chat, "folder", ui=self.ui)
+        digest = rules_sheet.shown_digest(body, chat.folder_rules)
+        self.assertTrue(rules_sheet.dispatch(state, chat, rules_sheet.PREFIX + "save", digest, ui=self.ui))
+        host.apply(self.ui, chat)
+        self.assertIn(body, chat.rules)
+        self.assertIsNone(self.store.decision("Use metres."))
+        other = path.parent.parent / "another"
+        other.mkdir()
+        (other / path.name).write_text(body)
+        second = folders.attach(chat, other)
+        chat._turn_folder_rules = chat.folder_rules
+        folders.make_working(chat, second)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            folder_rules.policy(chat)
+        host.apply(self.ui, chat)
+        self.assertEqual(chat.rules, "")
+        self.assertTrue(folder_rules.review_stands(chat))
+        folders.detach(chat, second)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            folder_rules.policy(chat)
+        host.apply(self.ui, chat)
+        self.assertIn(body, chat.rules)
+        path.unlink()
+        host.apply(self.ui, chat)
+        self.assertEqual(chat.rules, "")
+        self.assertEqual(chat.folder_rules.state, "none")
+
+    def test_review_refuses_an_edit_a_revoked_grant_and_oversize_text(self):
+        path = self.working()
+        path.write_text("Model in metres.")
+        chat, state = self.controller, {}
+        for change in ("edit", "detach"):
+            host.apply(self.ui, chat)
+            rules_sheet.open_sheet(state, chat, "folder", ui=self.ui)
+            digest = chat.folder_rules.digest(chat.folder_rules.text)
+            if change == "edit":
+                path.write_text("Model in centimetres.")
+            else:
+                folders.detach(chat)
+            self.assertFalse(rules_sheet.save(state, chat, self.ui, digest))
+            self.assertTrue(state["rules_sheet"]["error"])
+            rules_sheet.close_sheet(state, chat)
+        folders.attach(chat, path.parent)
+        path.write_text("a" * (project_rules.FOLDER_LIMIT + 1))
+        host.apply(self.ui, chat)
+        self.assertEqual(chat.rules, "")
+        self.assertTrue(chat.folder_rules_invalid)
+        with self.assertRaisesRegex(ValueError, "16,384"):
+            folder_rules.policy(chat)
+        path.unlink()
+        path.symlink_to(path.parent / "other.md")
+        with self.assertRaises(ValueError):
+            folder_rules.policy(chat)
 
     def test_no_rules_sends_nothing_and_posts_nothing(self):
         self.assertEqual(host.apply(self.ui, self.controller).project_state, "none")

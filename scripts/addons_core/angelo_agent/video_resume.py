@@ -143,7 +143,7 @@ def _tick_one(library, jobs, bind, asset, make_thumbnail):
         return False
     now = time.monotonic()
     due, attempts = _next_resume.get(identity, (0.0, 0))
-    if now < due or len(jobs.active) >= 4:
+    if now < due or jobs.capacity() <= 0:
         return False
     _next_resume[identity] = (now + min(RESUME_MAX, RESUME_SECONDS * 2 ** attempts), attempts + 1)
     try:

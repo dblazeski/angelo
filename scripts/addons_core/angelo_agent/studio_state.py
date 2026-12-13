@@ -383,6 +383,7 @@ class StudioLibrary:
     def __init__(self, directory=None):
         self.directory = Path(directory) if directory else library_directory()
         self.assets, self.folders = {}, {}
+        self.active_jobs = {}
         self.enhancer_path = self.directory / "ai-enhance.json"
         self.enhancer = dict(DEFAULT_ENHANCER)
         self.reload()
@@ -406,6 +407,8 @@ class StudioLibrary:
                         _over_record(value, job if isinstance(job, dict) else {})
                         from .studio_claims import installed   # A result on disk is shown, connected or not.
                         installed(value, self.directory / "outputs" / identity)
+                        if identity in self.active_jobs and value["kind"] == "3D" and value.get("status") == "ready":
+                            value["status"] = "finishing"
                     records[identity] = value
                 except (KeyError, TypeError, ValueError):
                     continue
@@ -438,7 +441,7 @@ class StudioLibrary:
                   "connection": connection, "folder": folder, "status": status,
                   "created": time.time(), "progress": 0, "files": [], "thumbnail": ""}
         # lineage: which Generation Flow step and input key produced this output.
-        allowed = {"mode", "model_id", "options", "reference_names", "lineage", "price"}
+        allowed = {"mode", "model_id", "options", "reference_names", "lineage", "price", "reference_image"}
         record.update({k: v for k, v in extra.items() if k in allowed})
         self.update(record)
         return record

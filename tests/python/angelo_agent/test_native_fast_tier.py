@@ -61,6 +61,16 @@ class LoopTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in provider._native_call.call_args_list],
                          ["angelo_scene_object", "angelo_scene_program"])
 
+    def test_model_review_returns_to_the_agent_without_verify_or_images(self):
+        operation = {"tool": "angelo_flow_run", "arguments": {"flow": "Props", "expected_revision": "a" * 12, "scope": "ALL"}}
+        plans = [{"reply": "Making props.", "operations": [operation], "verify": False},
+                 {"reply": "The model is unchecked.", "operations": [], "verify": False}]
+        provider, _ = self.provider(plans, [{"status": "DONE", "visual_check": {"assets": ["result"]}}])
+        self.assertEqual(provider.run(None, "Make props", observation={}), "completed")
+        provider._native_call.assert_called_once()
+        self.assertEqual(provider._turn.call_count, 2)
+        self.assertIn("visual_check", str(provider._turn.call_args))
+
     def test_a_standalone_verification_without_verify_still_ends_the_turn(self):
         verify = {"tool": "angelo_scene_verify", "arguments": {"read_set": [{"handle": HANDLE, "revision": REVISION}],
                   "checks": [{"kind": "dimensions", "target": HANDLE, "expected": [2, 2, 2], "tolerance": 0.001}]}}

@@ -120,6 +120,10 @@ def validate_folder(arguments):
         raise ValueError("Name the folder as the turn context's context_folders names it")
 
 
+class MissingFile(ValueError):
+    """No directory entry. A refused entry is never treated as absent."""
+
+
 class OtherDrive(ValueError):
     """A folder or file on another device than the attached folder's: never part of it (``walk``: ``other_drive``)."""
 
@@ -208,7 +212,9 @@ class ReadOnlyFolder(files.FileWorkspace):
         path = self.path(relative)
         with self._folder(path.parent) as folder:
             info = files.optional_info(folder, path.name)
-            if info is None or not stat.S_ISREG(info.st_mode):
+            if info is None:
+                raise MissingFile("The file doesn't exist")
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError("The file doesn't exist")
             self._admit(info)
             if info.st_size > limit:

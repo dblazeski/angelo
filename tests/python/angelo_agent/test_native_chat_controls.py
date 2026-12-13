@@ -350,6 +350,21 @@ class ChatControlsTests(unittest.TestCase):
             self.assertEqual(provider.run("test-thread", "Use the reference"), "completed")
             controller.close()
 
+    def test_voice_uses_the_approved_turn_rules_before_untrusted_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = Controller(directory)
+            controller._turn_rules = "Approved folder rules"
+            provider = Mock()
+            voice = NativeVoiceSession(controller, provider, "test-thread")
+            with patch("angelo_agent.voice.availability", return_value=None), patch(
+                    "angelo_agent.child_process.popen") as capture:
+                provider.rpc.request.side_effect = lambda *args, **kwargs: voice.stopped.set()
+                voice.start("scene data")
+                capture.assert_not_called()
+            prompt = provider.rpc.request.call_args_list[0].args[1]["prompt"]
+            self.assertLess(prompt.index("Approved folder rules"), prompt.index("Current scene observation"))
+            controller.close()
+
     def test_voice_requires_user_start_and_never_saves_audio_or_auth(self):
         with tempfile.TemporaryDirectory() as directory:
             controller = Controller(directory)

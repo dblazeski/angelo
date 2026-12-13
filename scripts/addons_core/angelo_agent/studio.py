@@ -58,7 +58,7 @@ def library():
     global _library, _jobs, _references
     if _library is None:
         _library = StudioLibrary()
-        _jobs = StudioJobs(_library)
+        _jobs = StudioJobs(_library, binary=bpy.app.binary_path)
         import uuid
         _references = ReferenceStore(_library.directory, str(uuid.uuid4()), image_limit=20 * 1024 * 1024)
     return _library

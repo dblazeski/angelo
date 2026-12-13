@@ -163,7 +163,7 @@ class BlenderExecutor:
             return service_for(self.studio_context, self.window).precondition(name, arguments)
         if name in FLOW_NAMES:
             from . import flow_tools
-            return flow_tools.precondition(self.window, name, arguments)
+            return flow_tools.precondition(self.window, name, arguments, controller=self.studio_context)
         if name in TEAM_NAMES:
             from .team_library_host import service_for
             return service_for(self.studio_context, self.window).precondition(name, arguments)

@@ -719,6 +719,12 @@ def dispatch_popup(context, controller, state, action, value=None):
             grant_guard.clicked(bpy.ops.angelo).toggle_fast('EXEC_DEFAULT')
         popup.update(kind="controls", hover=None)
     elif action == "popup_approval":
+        from . import approval_modes, flow_chat, worker_consent
+        if value == approval_modes.ALL and any(
+                worker_consent.awaiting_person(call) and flow_chat.refused(call, state, context)
+                for call in controller.pending.values()):
+            state.pop("popover", None)
+            return
         if 'FINISHED' in grant_guard.clicked(bpy.ops.angelo).set_approval(mode=value):
             state.pop("popover", None)
 

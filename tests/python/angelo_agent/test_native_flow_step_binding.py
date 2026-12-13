@@ -106,7 +106,7 @@ class Fixture:
         video = types.ModuleType("angelo_agent.studio_agent_video")
         video.reference_list, video.video_price = (lambda refs: []), (lambda *args: None)
         model = types.ModuleType("angelo_agent.studio_agent_3d")
-        model.model_price = lambda *args: None
+        model.model_metadata = lambda *args: {"price": None}
         return {"angelo_agent.ui": ui, "angelo_agent.connection_access": access, "angelo_agent.studio_agent": studio_agent,
                 "angelo_agent.studio_agent_video": video, "angelo_agent.studio_agent_3d": model}
 
@@ -376,7 +376,7 @@ class ScopeDigestTests(unittest.TestCase):
     (it never raises, so a flow tool's precondition taking the scopes never fails uncoded)."""
 
     def digest(self, key):
-        record = {"id": "conn", "mode": "OPENAI"}
+        record = {"id": "conn", "mode": "tripo_api"}
         ui = SimpleNamespace(_memory_keys={"conn": key} if key is not None else {})
         with mock.patch.dict(sys.modules, {**MODULES, **LOADED}):
             from angelo_agent import connection_access

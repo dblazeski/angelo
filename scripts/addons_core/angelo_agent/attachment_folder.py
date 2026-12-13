@@ -425,7 +425,7 @@ def finish(controller, call, result):
             return
         controller._turn_mutated = True
         handed_off = True  # bring_in owns removal from here, including its application retry.
-        result = attachment_file.bring_in(result, chat, target=target)
+        result = attachment_file.bring_in(result, chat, target=target, controller=controller)
     except NotImported as error:
         result = error_result(error)
     except Exception:

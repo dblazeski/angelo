@@ -1165,7 +1165,7 @@ class ClaudeProvider:
                 {"role": "system", "text": summary, "host_summary": True}
                 if summary is not None and set(evidence.feedback) <= run.program_images else
                 {"role": "system", **notice(ended)})
-            if not plan["verify"] and not note and not failing:
+            if not plan["verify"] and not note and not failing and not any(r.get("visual_check") for r in run.results):
                 if summary is not None and set(evidence.feedback) <= run.program_images:
                     # host_summary: the handoff compacts the rows this certifies.
                     self._emit(owner, "message", {"role": "system", "text": summary, "host_summary": True})

@@ -11,7 +11,7 @@ from . import fal_3d, fal_image, fal_models, scenario_models
 
 ACTIVE_STATES = frozenset({"queued", "pending", "in_progress", "processing", "running", "created", "submitted"})
 DONE_STATES = frozenset({"completed", "complete", "succeeded", "success", "done", "ready", "finished"})
-FAIL_STATES = frozenset({"failed", "failure", "error", "cancelled", "canceled", "rejected", "expired"})
+FAIL_STATES = frozenset({"failed", "failure", "error", "cancelled", "canceled", "rejected", "expired", "fail", "expire", "cancel"})
 _SKIP_URL_KEYS = frozenset({
     "status_url", "cancel_url", "response_url", "webhook_url", "callback_url", "logs_url",
     "input_image", "input_url", "source_image", "source_url", "thumbnail", "thumb", "preview",

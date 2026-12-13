@@ -45,11 +45,12 @@ def registry_wire(identity):
 
 
 # Interactions image controls each Gemini model documents (image-generation
-# guide, "Aspect ratios and image size" tables, checked 2026-10-07). A request
+# guide, "Aspect ratios and image size" tables). A request
 # never sends a value outside its model's list; Studio offers a subset of them.
 _GEMINI_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 _GEMINI_PANORAMIC = ("1:4", "4:1", "1:8", "8:1")
 GEMINI_IMAGE_CONTROLS = {
+    "gemini-nano-banana-3": {"aspect": _GEMINI_ASPECTS + _GEMINI_PANORAMIC, "resolution": ("1K", "2K", "4K", "8K")},
     "gemini-nano-banana-2.1": {"aspect": _GEMINI_ASPECTS + _GEMINI_PANORAMIC, "resolution": ("1K", "2K", "4K")},
     "gemini-3.1-flash-image": {"aspect": _GEMINI_ASPECTS + _GEMINI_PANORAMIC, "resolution": ("512", "1K", "2K", "4K")},
     "gemini-3-pro-image": {"aspect": _GEMINI_ASPECTS, "resolution": ("1K", "2K", "4K")},

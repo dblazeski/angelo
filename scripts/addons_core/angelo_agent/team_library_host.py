@@ -400,11 +400,15 @@ class TeamLibraryService:
             final = target.with_name("item" + extension(facts["format"]))
             owned_paths.require_writable(target)
             target.rename(final)
-            return {"item": item, "facts": facts, "path": final}
+            return {"item": item, "facts": facts, "path": final,
+                    "sha256": _sha256(final) if item["kind"] == "model" else None}
 
         def finish(value):
             from . import team_library_import
             facts = value["facts"]
+            if value["item"]["kind"] == "model":
+                from . import project_media
+                project_media.verify_attachment(self.controller, value["sha256"])
             if into == "STUDIO":
                 delivery.begin()
                 result = team_library_import.import_into_studio(value["path"], value["item"])

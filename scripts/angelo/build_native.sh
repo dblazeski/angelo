@@ -31,7 +31,8 @@ cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
   -C "$SOURCE/build_files/cmake/config/blender_lite.cmake" \
   -DANGELO_AGENT_RUNTIME_DIR="$AGENT_RUNTIME" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-  -DWITH_IMAGE_WEBP=ON -DWITH_BUILDINFO=ON -DWITH_ASSERT_ABORT=OFF -DWITH_OPENSUBDIV=ON
+  -DWITH_IMAGE_WEBP=ON -DWITH_BUILDINFO=ON -DWITH_ASSERT_ABORT=OFF -DWITH_OPENSUBDIV=ON \
+  -DWITH_MESHOPTIMIZER=ON
 cmake --build "$BUILD" --target install --parallel "$JOBS"
 # Optional stable development signature (ANGELO_DEV_SIGN_ID); a no-op when unset.
 "$SOURCE/scripts/angelo/dev_codesign.sh" "$BUILD/bin/Angelo.app"

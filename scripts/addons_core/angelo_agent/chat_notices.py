@@ -27,7 +27,7 @@ never changed; everything here is display only.
 import re
 
 from . import canvas_controls, chat_resend, chat_welcome, document_offer, document_scene, drafts, first_run
-from . import chat_workspace_notice, context_folder_host, crash_resume_ui, notice_kinds, project_rules_host, session_page
+from . import chat_workspace_notice, context_folder_host, crash_resume_ui, folder_rules, notice_kinds, project_rules_host, session_page
 from . import share_refusal_notice, stopped_request, write_refusal_notice
 from . import tool_text_notice, turn_tail, ui_kit_status
 from .ui_text import display_notice, iface_, n_, plural_
@@ -61,6 +61,7 @@ _OWN = {document_scene.CHANGED: ("warn", ((n_("New chat"), NEW_CHAT),),
         # A file's rules wait for the person (project_rules_host); the Rules page shows them with Use / Don't use.
         project_rules_host.REVIEW: ("warn", ((n_("Review rules"), project_rules_host.REVIEW_ACTION),),
                                     project_rules_host.review_stands),
+        folder_rules.REVIEW: ("warn", ((n_("Review rules"), "notice_folder_rules_review"),), folder_rules.review_stands),
         # A request cut off when Angelo closed (crash_resume): Continue, while it still stands.
         crash_resume_ui.CARD: ("warn", ((n_("Continue"), crash_resume_ui.ACTION),), crash_resume_ui.stands),
         # A folder this chat has as context (context_folder): its pills are its own (_folder_card), while attached.
@@ -323,6 +324,7 @@ def dispatch(context, controller, state, action, value):
     elif action == crash_resume_ui.ACTION:
         from . import ui
         crash_resume_ui.continue_request(controller, ui)
-    elif action == project_rules_host.REVIEW_ACTION:
+    elif action in (project_rules_host.REVIEW_ACTION, "notice_folder_rules_review"):
         from . import rules_sheet
-        rules_sheet.open_sheet(state, controller, scope="project", review=True)
+        scope = "folder" if action == "notice_folder_rules_review" else "project"
+        rules_sheet.open_sheet(state, controller, scope=scope, review=True)

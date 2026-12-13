@@ -36,7 +36,7 @@ def node(flow, name):
 class TemplateTests(unittest.TestCase):
     def test_listing_names_inputs_and_versions(self):
         listed = {t["id"]: t for t in listing()}
-        self.assertEqual(list(listed), ["image_to_3d", "image_reference_3d", "shot_to_video", "image_to_video",
+        self.assertEqual(list(listed), ["image_to_3d", "image_reference_3d", "gemini_to_tripo", "shot_to_video", "image_to_video",
                                         "ai_render", "character-in-parts", "character-in-parts-from-text"],
                          "one table, in menu order")
         self.assertEqual(studio_ids(), ["character-in-parts", "character-in-parts-from-text"],
@@ -92,6 +92,22 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual((reference["model"], reference["variants"], reference["review"]), ("gemini-nano-banana-2.1", 2, True))
         flow, unresolved = instantiate("image_reference_3d", [])
         self.assertEqual(unresolved, ["mesh", "reference"], "no account: each generator asks for one")
+
+    def test_gemini_to_tripo_uses_only_the_exact_models_and_two_review_steps(self):
+        gemini = dict(entry(GEMINI, "gemini-nano-banana-3", "gemini_images_api", "IMAGE"), verified=True)
+        tripo = dict(entry(TRIPO, "v3.5-20261108", "tripo_api", "3D"), verified=True, mcp=True)
+        flow, unresolved = instantiate("gemini_to_tripo", [NANO, SUNBURST, MESHY7, TRIPO_P2, gemini, tripo])
+        self.assertEqual(unresolved, [])
+        description, image, model = flow["nodes"]
+        self.assertEqual(description["type"], "TEXT")
+        self.assertEqual((image["model"], model["model"]), (gemini["id"], tripo["id"]))
+        self.assertEqual(image["options"]["background"], "transparent")
+        self.assertTrue(image["review"] and model["review"])
+        self.assertEqual(flow["links"], [{"from": "Description", "to": "Reference", "input": "prompt"},
+                                        {"from": "Reference", "to": "3D model", "input": "reference"}])
+        self.assertNotIn("polycount", model["options"])
+        _, missing = instantiate("gemini_to_tripo", [NANO, TRIPO_P2, dict(gemini, team=True), dict(tripo, ready=False)])
+        self.assertEqual(missing, ["mesh", "reference"])
 
     def test_unknown_template(self):
         with self.assertRaises(FlowError):

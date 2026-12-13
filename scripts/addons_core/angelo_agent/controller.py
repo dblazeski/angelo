@@ -1232,6 +1232,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
             raise
         self.busy, self.cancelled = True, False
         self._delegations_this_turn, self._turn_rules = 0, self.rules   # Rules: a worker's chat too.
+        self._turn_folder_rules = getattr(self, "folder_rules", None)
         self._turn_collaborators = [] if self.remote_executor is not None else list(self.collaborators)
         self._turn_history = list(self.state["messages"])
         self.store.seal(len(self.state["messages"]))  # The journal encodes this request's rows on each save.
@@ -1369,6 +1370,7 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
         merge_framing.note_turn(self)   # The main view as this turn found it: a merge frames only a view left alone.
         self.cancelled = False
         self._delegations_this_turn, self._turn_rules = 0, self.rules   # Rules: a worker's chat too.
+        self._turn_folder_rules = getattr(self, "folder_rules", None)
         self._turn_collaborators = [] if self.remote_executor is not None else list(self.collaborators)
         history = list(self.state["messages"])
         if not user_row and type(request_index) is int and request_index < len(history):
@@ -1666,10 +1668,8 @@ class Controller(TranscriptRows, ConnectionChoice, TrustedScripts, ProgramCommit
             if result is None and job.asset_id:
                 service = getattr(self, "media_service", None)
                 asset = service.library.assets.get(job.asset_id) if service else None
-                if asset and getattr(job, "last_progress", None) != asset.get("progress"):
-                    job.last_progress = asset.get("progress")
-                    self.emit("activity", {"id": identity, "status": "running", "result": {"asset_id": job.asset_id,
-                        "status": asset.get("status"), "progress": asset.get("progress"), "account": call.usage_label}})
+                if asset and (update := job.progress(asset, call.usage_label)):
+                    self.emit("activity", {"id": identity, "status": "running", "result": update})
             if result is not None and self.media_jobs.get(identity) is job:
                 if call.name != pending_delivery.TEAM_IMPORT:
                     self.media_jobs.pop(identity)

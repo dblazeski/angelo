@@ -6,6 +6,7 @@ Shared by the agent (``studio_agent``), Generation Flows and the Studio editor; 
 controls are its fal or BytePlus capability table (``studio_agent_video``); a fal 3D model's are ``fal_3d``'s.
 """
 
+from . import project_media
 from .provider_registry import GEMINI_IMAGE_CONTROLS, SEEDREAM_IMAGE_CONTROLS, SPECS, service_mode
 from .studio_agent_video import kind_of, video_capabilities
 from .studio_state import ASPECTS
@@ -67,6 +68,8 @@ def capabilities(mode, model=""):
     controls = {"aspect": list(ASPECTS), "resolution": resolutions, "references_max": 4}
     if mode == "gemini_images_api" and model in GEMINI_IMAGE_CONTROLS:
         # Studio's offered values, limited to what this exact model documents.
+        if model == project_media.REFERENCE_MODEL:
+            controls["background"] = ["auto", "transparent", "opaque"]
         documented = GEMINI_IMAGE_CONTROLS[model]
         controls.update(aspect=[a for a in controls["aspect"] if a in documented["aspect"]],
                         resolution=[r for r in controls["resolution"] if r in documented["resolution"]])

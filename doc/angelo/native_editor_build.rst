@@ -185,7 +185,7 @@ Build into ``../build-angelo-native``, a sibling of the checkout, never into
 ``/Applications``. Install means staging the app and its dependencies inside
 that build directory, not replacing the user's installed Blender.
 
-The validated development preset uses ``blender_lite.cmake`` plus OpenSubdiv, WebP and build
+The validated development preset uses ``blender_lite.cmake`` plus OpenSubdiv, WebP, meshoptimizer and build
 information. It deliberately omits Cycles and various optional codecs, simulation,
 interchange and release features. It is an editor-validation build, not a full
 release distribution; "Full-feature macOS arm64 build" below is the release

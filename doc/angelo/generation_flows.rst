@@ -73,6 +73,17 @@ takes one). Until a step is added or removed the bar says "From Media Studio: ad
 (``flow_window.hint``). Nothing runs: running is Run all, with its approval. Proof: ``test_native_studio_to_flow``
 and ``test_blender_flow_menu`` (the first step's model and prompt read from the node).
 
+**Gemini to Tripo 3D** is a Generation Flow for a chat with the reviewed working-folder
+``reference_model`` and ``image_background`` settings in :doc:`generative_studio`.
+Open **Flows → Gemini to Tripo 3D**,
+enter a Description and choose **Run in chat**. The template needs a verified Gemini Images API
+connection offering Nano Banana 3 and a verified Tripo H3.5 connection. If a role has no unique match,
+select the account on its step. The action sends the flow name and revision to the active chat and
+leaves the composer attachments alone. Approve the image step first. The chat agent compares the image
+with its prompt and records visible evidence. A required review stop separates this from the Tripo
+approval. The model review shows both rendered views together with the original image. Nothing is
+placed in the scene automatically. Independent branches can share each stage's approval.
+
 The templates are one table, ``flow_templates.TEMPLATES`` (1.0.6 folded 1.0.5's starter flows into it: one list,
 never two). Every entry point lists it and creates through ``angelo.flow_create`` with a ``template`` id: the Flows
 popup and start page (``flow_open.menu_rows``), the Window and Angelo menus' submenu, chat bar
@@ -80,7 +91,7 @@ popup and start page (``flow_open.menu_rows``), the Window and Angelo menus' sub
 in the Node Editor's **Add** menu (which puts the new flow in that editor; anywhere else it opens at the mode's home,
 ``flow_open.show``). The result is an ordinary ``angelo.flow/1`` flow, the person's to edit, run and save: **Image to
 3D** (an Image node, a 3D model, Place in scene), **Image to reference to 3D** (a Reference image step with two
-variants to review first), **AI render** (a Scene Capture of the scene camera restyled by an image model with a Style
+variants to review first), **Gemini to Tripo 3D** (see below), **AI render** (a Scene Capture of the scene camera restyled by an image model with a Style
 text; its one-click card is ``render_engines.rst``, "AI render") and **Character in parts**, from an image or a
 description (see "Templates and character parts"). A generator step names a role, never an account: it is resolved to one of the person's connected accounts,
 and a step whose role finds none asks to choose or connect one. A step's stored name is its identity for the agent

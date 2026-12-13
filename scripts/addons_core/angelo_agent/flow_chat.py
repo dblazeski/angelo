@@ -128,7 +128,7 @@ def detail_text(line):
     import json
     request = line["approval"]
     fields = dict(node=line['node'], model=request['model'], prompt=request['prompt'],
-                  options=json.dumps(request['options'], sort_keys=True))
+                  options=json.dumps(line['options'] if line["type"] == "GENERATE_3D" else request['options'], sort_keys=True))
     text = (plural_(len(request['references']), "{node}: {model} · options {options} · {count} frame · prompt: {prompt}",
                     "{node}: {model} · options {options} · {count} frames · prompt: {prompt}", **fields)
             if line.get("type") == "GENERATE_VIDEO" else
@@ -183,7 +183,8 @@ def approval_layout(call, x, top, width, wrap, line_height, details=False, note=
             ops.append(("rect",) + stop + (BUTTON if row["stop"] else PANEL, 6))
             ops.append(("text", iface_("Stop for review") if row["stop"] else iface_("No review stop"), stop[0] + 8, stop[1] + 5, 11,
                         TEXT if row["stop"] else MUTED, stop[2] - 12))
-            ops.append(("hit", stop, "flow_stop", (call.id, row["node"])))
+            if not row["review_required"]:
+                ops.append(("hit", stop, "flow_stop", (call.id, row["node"])))
             for index, value in enumerate(lines):
                 y -= line_height - 4 if index else 0
                 ops.append(("text", value, x + PAD + 24, y, 12, TEXT if row["state"] == "NOW" else MUTED, room))
@@ -402,6 +403,8 @@ def dispatch(context, controller, action, value):
             picked["stops"][node] = not picked["stops"].get(node, line["review"])
         return True
     if action == "flow_choose":
+        from . import flow_host, project_media
+        project_media.choose(controller, flow_host.library(), value[2])
         return 'FINISHED' in bpy.ops.angelo.flow_choose(tree=value[0], node=value[1], asset_id=value[2])
     if action == "flow_attach":
         from . import flow_host

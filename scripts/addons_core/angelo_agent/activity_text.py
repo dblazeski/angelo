@@ -36,7 +36,7 @@ STATUSES = ("running", "queued", "needs_you", "failed", "declined", "stopped", "
 # engine export "Done" while its report said "Written, with problems the engine can't take"). The report's own verdict
 # words: engine export and preflight ("errors", "warnings"), rig checks ("fail", "warn").
 VERDICT_STATUS = {"errors": "problems", "fail": "problems", "warnings": "warnings", "warn": "warnings",
-                  "unverified": "warnings"}
+                  "unverified": "warnings", "ISSUE": "problems", "UNCHECKED": "warnings"}
 FINISHED = frozenset({"done", "problems", "warnings"})   # The step ran to its end.
 
 _KIND = {
@@ -214,8 +214,11 @@ def step_title(message):
         title = attachment_title(message)
     elif name.startswith("angelo_studio_"):
         title = studio_title(name, message)
-        if status == "running" and isinstance(result.get("progress"), (int, float)):
+        if status == "running" and isinstance(result.get("progress"), (int, float)) and 0 < result["progress"] < 100:
             title = iface_("{action} · {percent}%", action=title, percent=result["progress"])
+        if name == "angelo_studio_generate" or (name == "angelo_studio_asset" and result.get("verdict")):
+            from .studio_chat import generation_title
+            title = generation_title(title, message, result)
     else:
         title = title_form(title_forms(message), message)
     if message.get("collaborator"):

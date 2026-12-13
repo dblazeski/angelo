@@ -20,7 +20,7 @@ character outside Angelo makes it a new text to review.
 
 The model receives the applied rules as one block (``model_block``) that ``context_ledger.TurnBlocks.rules`` sends in
 full to a new context and again only when it changes, never in the runtimes' base instructions, so the cached prefix
-never moves and no file in a workspace (``CLAUDE.md``, ``AGENTS.md``) ever reaches the model by itself. Rules are the
+never moves. The attached working folder's AGENTS.md has its own review (``folder_rules``). Rules are the
 person's instructions; they never grant what the host enforces (approvals, file roots, budgets stay host checks).
 Standard library only; no bpy.
 """
@@ -38,6 +38,7 @@ from . import grant_authority, hidden_text, owned_paths, shared_replace
 NAME = "rules.json"
 VERSION = 1
 LIMIT = 4000               # Characters per text: a rules block costs tokens in every new context.
+FOLDER_LIMIT = 16384
 MAX_DECISIONS = 256         # Digests remembered, newest kept (each is a key in C's bounded ledger).
 GLOBAL_KEY = "text"         # GLOBAL_RULES' one key.
 MAX_FILE = 256 * 1024
@@ -58,15 +59,15 @@ class RulesError(ValueError):
     pass
 
 
-def clean(text):
+def clean(text, *, limit=LIMIT):
     """The text as kept and sent: newlines as ``\\n``, trailing whitespace dropped, at most ``LIMIT`` characters.
     A character a person can't see there (``hidden_text``: controls but newline and tab, format, private-use and
     unassigned characters, every default-ignorable one, but what real writing needs in context) is refused."""
     if type(text) is not str:
         raise RulesError("Rules are text")
     text = text.replace("\r\n", "\n").replace("\r", "\n").rstrip()
-    if len(text) > LIMIT:
-        raise RulesError("Rules are at most %d characters (this has %d)" % (LIMIT, len(text)))
+    if len(text) > limit:
+        raise RulesError("Rules are at most %d characters (this has %d)" % (limit, len(text)))
     at = hidden_text.find(text.replace("\t", " "), newlines=True)
     if at is not None:
         raise RulesError("Rules can't hold control, invisible or text-direction characters (%s)"
@@ -74,8 +75,11 @@ def clean(text):
     return text
 
 
-def digest(text):
-    return hashlib.sha256(clean(text).encode("utf-8")).hexdigest()
+def digest(text, *, folder=None):
+    body = clean(text, limit=FOLDER_LIMIT if folder else LIMIT)
+    if folder:
+        body = "AGENTS.md\0" + folder + "\0" + body
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 def _held_digest(text):
@@ -157,9 +161,9 @@ class RulesStore:
             return text
         return ""
 
-    def decision(self, text):
+    def decision(self, text, *, folder=None):
         """True (Use), False (Don't use) or None (not decided) for this exact text, as C holds it."""
-        key = _held_digest(text)
+        key = digest(text, folder=folder) if folder else _held_digest(text)
         if key is None:
             return None
         self._ready()
@@ -177,9 +181,9 @@ class RulesStore:
         return {key: entry for key, entry in decisions.items()
                 if grant_authority.value(grant_authority.RULE_DECISIONS, key) is entry["use"]}
 
-    def decide(self, text, use):
+    def decide(self, text, use, *, folder=None):
         """Record the person's choice for ``text`` (their Use or Don't use, or their own save)."""
-        key, use = digest(text), bool(use)
+        key, use = digest(text, folder=folder), bool(use)
         self._ready()
         previous = grant_authority.value(grant_authority.RULE_DECISIONS, key)
         grant_authority.record(grant_authority.RULE_DECISIONS, key, use)   # Use: the person's scope, or refused.

@@ -581,8 +581,10 @@ def tick():
             image.save()
             bpy.data.images.remove(image)
             asset = studio.library().import_image(OUT / "tile.png")
-            set_rows(conversation()[:1] + [{"role": "activity", "tool": "angelo_studio_generate", "status": "done", "text": "",
-                                            "arguments": {}, "result": {"id": asset["id"], "views": ["front"]}},
+            views = controller().references.import_images([OUT / "tile.png"])
+            set_rows(conversation()[:1] + [{"role": "activity", "tool": "angelo_studio_generate", "status": "completed", "text": "",
+                                            "arguments": {}, "result": {"id": asset["id"], "views": views, "status": "ready",
+                                                                         "kind": "IMAGE", "prompt": "Sword concept"}},
                                            {"role": "assistant", "text": "Here is the **sword** concept."}])
             state["phase"] = "media"
             return .5

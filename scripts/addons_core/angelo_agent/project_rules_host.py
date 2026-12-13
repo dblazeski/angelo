@@ -16,7 +16,7 @@ with **Review rules**; never in the model's context). Main thread.
 
 from pathlib import Path
 
-from . import project_rules
+from . import folder_rules, project_rules
 from .ui_text import n_, notice
 
 TEXT_NAME = "Angelo Rules"   # i18n: a data-block name, the same in every language (found by its mark, not its name)
@@ -80,6 +80,27 @@ def apply(ui, controller):
         standing = project_rules.Standing("", "", "invalid")
     controller.rules = project_rules.model_block(standing)
     controller.rules_standing = standing
+    try:
+        rules = folder_rules.read(controller)
+    except (OSError, ValueError):
+        rules = None
+        if not getattr(controller, "folder_rules_invalid", False):
+            controller.emit("message", {"role": "error", "notice": True, "person_only": True,
+                                        **notice(folder_rules.INVALID)})
+        controller.folder_rules_invalid = True
+    else:
+        controller.folder_rules_invalid = False
+    controller.folder_rules = rules
+    if rules and rules.state == "applied":
+        controller.rules += folder_rules.LABEL + rules.text
+    if folder_rules.review_stands(controller):
+        owed = rules.digest(rules.text)
+        if getattr(controller, "folder_review_posted", None) != owed:
+            controller.folder_review_posted = owed
+            controller.emit("message", {"role": "error", "notice": True, "person_only": True,
+                                        "rules_review": owed, **notice(folder_rules.REVIEW)})
+    else:
+        controller.folder_review_posted = None
     if standing.project_state == "review":
         owed = project_rules.digest(standing.project_text)
         if getattr(controller, "rules_review_posted", None) != owed:

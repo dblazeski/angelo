@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Hyperbond Studio Pte. Ltd.
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Direct, asynchronous image/3D service calls (no bpy in workers).
-
-Only an explicit Generate/AI Enhance action starts inference; POSTs are never retried except once when a team
-gateway token is UNAUTHENTICATED before reaching the provider. Credentials stay scoped to service/gateway hosts."""
+"""Approved image/3D requests. Only a team gateway UNAUTHENTICATED before dispatch permits one POST retry.
+Workers use no bpy. Credentials stay scoped to service and gateway hosts."""
 
 import base64
+import hashlib
 import json
 import os
 import queue
@@ -14,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import owned_paths, shared_replace, studio_claims, studio_commits, thread_start
+from . import owned_paths, project_media, shared_replace, studio_claims, studio_commits, studio_model_review, studio_service_routes, thread_start
 from .references import image_type, MIME
 from .generative import GenerationBinding, require_route
 from .provider_errors import error_detail
@@ -58,6 +57,8 @@ def load_references(references, transport=request_bytes, cancel=None):
             with shared_replace.open_file(path) as handle:   # A Studio result Studio may be saving.
                 data = handle.read(20 * 1024 * 1024 + 1)
         item = checked_reference(data)
+        if "reference_image" in reference and hashlib.sha256(data).hexdigest() != reference["reference_image"]["sha256"]:
+            raise GenerationError(project_media.REFERENCE_REQUIRED)
         total += len(item[0])
         if total > 20 * 1024 * 1024:
             raise GenerationError(n_("Keep the combined image references below 20 MiB"))
@@ -71,7 +72,6 @@ def _meshy_is_t3(model):
 
 def validate_generation(mode, model, prompt, options, references):
     mode = service_mode(mode) if mode in SPECS else mode
-    from . import studio_service_routes
     if studio_service_routes.validate_service(mode, model, prompt, options, references):
         return
     spec = SPECS[mode]
@@ -91,15 +91,19 @@ def validate_generation(mode, model, prompt, options, references):
         else:
             image_dimensions(options.get("aspect", "1:1"), options.get("resolution", "2K"), options.get("size", ""), mode, model)
     else:
-        try:
-            polycount = int(options.get("polycount", 10000))
-        except (ValueError, TypeError):
-            raise GenerationError(n_("Enter a whole-number target polygon count")) from None
-        minimum = 48 if mode == "tripo_api" else 100
-        maximum = (tripo_face_limit(model) if mode == "tripo_api"
-                   else 15000 if _meshy_is_t3(model) else 300000)
-        if not minimum <= polycount <= maximum:
-            raise GenerationError(n_("Target polygon count must be between {minimum} and {maximum}"), minimum=f"{minimum:,}", maximum=f"{maximum:,}")
+        if {"geometry_quality", "texture_quality", "pbr"} & options.keys():
+            if mode != project_media.PROVIDER or model != project_media.MODEL or options != project_media.DETAILED:
+                raise GenerationError(n_("Choose the detailed Tripo H3.5 settings without a polygon target"))
+        else:
+            try:
+                polycount = int(options.get("polycount", 10000))
+            except (ValueError, TypeError):
+                raise GenerationError(n_("Enter a whole-number target polygon count")) from None
+            minimum = 48 if mode == "tripo_api" else 100
+            maximum = (tripo_face_limit(model) if mode == "tripo_api"
+                       else 15000 if _meshy_is_t3(model) else 300000)
+            if not minimum <= polycount <= maximum:
+                raise GenerationError(n_("Target polygon count must be between {minimum} and {maximum}"), minimum=f"{minimum:,}", maximum=f"{maximum:,}")
         if not references and (not prompt.strip() or len(prompt) > (1024 if mode == "tripo_api" else 800)):
             raise GenerationError(n_("Enter a prompt of at most 1024 characters for Tripo, or 800 for Meshy"))
         if any(r.get("mime", "image/png") not in MODEL_REFERENCE_MIMES for r in references):   # Known before sending.
@@ -112,9 +116,10 @@ def image_payload(mode, model, prompt, options, references):
     if mode == "gemini_images_api":
         parts = [{"type": "text", "text": prompt}]
         parts += [{"type": "image", "data": base64.b64encode(data).decode("ascii"), "mime_type": mime} for data, mime in references]
-        # Interactions ImageResponseFormat requires image/jpeg (image/png returns HTTP 400); saved as image-N.jpg.
-        return {"model": model, "input": parts, "store": False,
-                "response_format": {"type": "image", "mime_type": "image/jpeg", "aspect_ratio": ratio, "image_size": resolution}}
+        output = {"type": "image", "mime_type": "image/jpeg", "aspect_ratio": ratio, "image_size": resolution}
+        if model == project_media.REFERENCE_MODEL and options.get("background") == "transparent":
+            output.update(background="transparent", mime_type="image/png")
+        return {"model": model, "input": parts, "store": False, "response_format": output}
     body = {"model": model, "prompt": prompt, "size": image_dimensions(ratio, resolution, options.get("size", ""), mode, model)}
     if mode == "openai_images_api":
         body.update(n=1, quality=options.get("quality", "auto"), output_format="png",
@@ -248,7 +253,7 @@ def task_identity(value):
 
 
 def generate(binding, model, prompt, options, references, directory, emit, cancel,
-             transport=request_bytes, poll_interval=3, timeout=1200):
+             transport=request_bytes, poll_interval=3, timeout=1200, *, check=None):
     """Run ONE user-approved generation. Textured Meshy text runs two stages."""
     mode = binding.service  # A team binding uses its personal counterpart's request formats.
     validate_generation(mode, model, prompt, options, references)
@@ -258,6 +263,8 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
     endpoint = binding.endpoint(operation, model)
     if cancel.is_set():
         raise GenerationCancelled(n_("Stopped locally before submission"))
+    if check:
+        check()
     loaded = load_references(references, transport, cancel=cancel)
     if cancel.is_set():
         raise GenerationCancelled(n_("Stopped locally before submission"))
@@ -268,40 +275,43 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
             body, content_type = multipart(body, [("image[]", data, mime) for data, mime in loaded])
         else:
             content_type = "application/json"
-        emit({"status": "generating", "progress": 5})
+        emit({"status": "generating"})
+        if check and loaded:
+            check()
         response = binding_json(binding, endpoint, body, content_type, transport)
         files = []
         # Keep results even if Stop was clicked while the paid request ran.
-        for index, data in enumerate(image_outputs(mode, response, transport)):
+        images = image_outputs(mode, response, transport)
+        for index, data in enumerate(images):
             path = directory / (f"image-{index + 1}" + validated_image(data))
             write_private(path, data)
             files.append(path.name)
-        return {"status": "ready", "progress": 100, "files": files, "thumbnail": files[0]}
+        result = {"status": "ready", "progress": 100, "files": files, "thumbnail": files[0]}
+        if (binding.mode == "gemini_images_api" and model == project_media.REFERENCE_MODEL
+                and options.get("background") == "transparent"):
+            result["reference_sha256"] = hashlib.sha256(images[0]).hexdigest()
+        return result
     if len(loaded) > 1:
         raise GenerationError(n_("This initial 3D workflow uses one image reference; remove extra references"))
     textured = bool(options.get("texture", True))
-    polycount = int(options.get("polycount", 10000))
     if mode == "tripo_api":
-        body = {"model": model, "face_limit": polycount, "texture": textured, "pbr": textured}
-        if not 48 <= polycount <= tripo_face_limit(model):
-            raise GenerationError(n_("Polycount is outside this Tripo model's supported range"))
+        body = ({"model": model, **options} if options == project_media.DETAILED else
+                {"model": model, "face_limit": int(options.get("polycount", 10000)), "texture": textured, "pbr": textured})
         if loaded:
             data, mime = loaded[0]
             if mime not in MODEL_REFERENCE_MIMES:
                 raise GenerationError(n_("Tripo's file-upload API requires PNG or JPEG; choose one of those formats"))
             upload, mime_type = multipart({}, [("file", data, mime)])
+            if check:
+                check()
             result = binding_json(binding, binding.url("/files"), upload, mime_type, transport)
             body["input"] = task_identity(result.get("data", {}).get("file_token"))
         else:
-            if len(prompt) > 1024:
-                raise GenerationError(n_("Tripo prompts are limited to 1024 characters"))
             body["prompt"] = prompt
         route = "/tasks/"
     else:
+        polycount = int(options.get("polycount", 10000))
         t3 = _meshy_is_t3(model)
-        limit = 15000 if t3 else 300000
-        if not 100 <= polycount <= limit:
-            raise GenerationError(n_("Meshy target polycount must be between 100 and {maximum}"), maximum=f"{limit:,}")
         body = ({"ai_model": model, "topology": "quad", "target_polycount": polycount,
                  "should_texture": textured, "enable_pbr": textured}
                 if t3 else {"ai_model": model, "should_remesh": True, "target_polycount": polycount, "topology": "triangle"})
@@ -322,6 +332,10 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
             else:
                 body.update(mode="preview", prompt=prompt)
         route = "/openapi/v1/image-to-3d/" if loaded else "/openapi/v2/text-to-3d/"
+    if check:
+        check()
+    if cancel.is_set():
+        raise GenerationCancelled(n_("Stopped locally before submission"))
     result = binding_json(binding, endpoint, body, transport=transport)
     identity = task_identity(result.get("data", {}).get("task_id") if mode == "tripo_api" else result.get("result"))
     emit({"task_id": identity, "task_route": route, "status": "generating"})
@@ -340,6 +354,8 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
                 raise GenerationCancelled(n_("Stopped local monitoring. The submitted provider task may still finish and be billed; its task ID is saved")) from None
             continue
         task = result.get("data", {}) if mode == "tripo_api" else result
+        if mode == "tripo_api" and options == project_media.DETAILED and task.get("task_id") != identity:
+            raise GenerationError(n_("Provider returned an invalid task ID"))
         status = str(task.get("status", "")).lower()
         try:
             progress = min(99, max(0, int(task.get("progress", 0))))
@@ -354,6 +370,8 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
             # Both stages are disclosed in the Generate confirmation. Never
             # silently submit a second charged job just to make a thumbnail.
             body = {"mode": "refine", "preview_task_id": identity, "enable_pbr": True}
+            if cancel.is_set():
+                raise GenerationCancelled(n_("Stopped locally before submission"))
             result = binding_json(binding, endpoint, body, transport=transport)
             previous, identity = identity, task_identity(result.get("result"))
             emit({"task_id": identity, "preview_task_id": previous, "status": "texturing", "progress": 0})
@@ -365,16 +383,14 @@ def generate(binding, model, prompt, options, references, directory, emit, cance
             raise GenerationError(n_("The completed task didn't include a GLB download"))
         data = checked_glb(transport(model_url, limit=MAX_MODEL, timeout=180))
         write_private(directory / "model.glb", data)
-        thumbnail = ""
+        receipt = project_media.receipt(binding, body, identity, data) if mode == "tripo_api" else None
         url = output.get("rendered_image_url") if mode == "tripo_api" else task.get("thumbnail_url")
-        if url:
-            try:
-                data = transport(url, limit=MAX_IMAGE)
-                thumbnail = "preview" + validated_image(data)
-                write_private(directory / thumbnail, data)
-            except (GenerationError, ValueError, OSError):
-                pass  # A missing thumbnail must not discard a paid model.
-        return {"status": "ready", "progress": 100, "files": ["model.glb"], "thumbnail": thumbnail}
+        result = {"status": "ready", "progress": 100, "files": ["model.glb"], "thumbnail": "",
+                  **({"generation_receipt": receipt} if receipt else {})}
+        if isinstance(url, str) and url and not cancel.is_set():
+            emit(dict(result, status="finishing"))
+            result["thumbnail"] = studio_model_review.provider_thumbnail(directory, url, transport)
+        return result
     raise GenerationError(n_("Provider monitoring timed out. Task ID saved; check provider history. No new generation was submitted"))
 
 
@@ -403,31 +419,39 @@ enhance_gemini = _grant_guard.entry(enhance_gemini)
 
 class StudioJobs:
     """Worker events are committed to the library exclusively on the main thread."""
-    def __init__(self, library, transport=request_bytes):
-        self.library, self.transport = library, transport
+    MAX_JOBS = 4
+
+    def __init__(self, library, transport=request_bytes, *, binary=None):
+        self.library, self.transport, self.binary = library, transport, binary
         self.events, self.active, self.kinds = queue.Queue(), {}, {}
+        self.library.active_jobs = self.active
         self.closed, self.commits = False, studio_commits.Commits(library)
 
-    def start(self, asset, binding, options, references):
+    def capacity(self):
+        return 0 if self.closed else self.MAX_JOBS - len(self.active)
+
+    def start(self, asset, binding, options, references, *, check=None):
         """``references``: image references, or for a VIDEO asset its inputs ``{"first", "last", "references"}``."""
         require_route(asset["kind"], binding)   # Only a route the binding's own provider runs; nothing sent otherwise.
-        from . import studio_service_routes
-        work = studio_service_routes.start_work(asset, binding, options, references, self.transport)
+        work = studio_service_routes.start_work(asset, binding, options, references, self.transport, check=check)
         if work is not None:
-            return self._run(asset, binding, {}, work)
+            def run(directory, emit, cancel):
+                if check:
+                    check()
+                return work(directory, emit, cancel)
+            return self._run(asset, binding, {}, run)
         return self._run(asset, binding, {}, lambda directory, emit, cancel: generate(
             binding, asset["model_id"], asset["prompt"], dict(options), list(references), directory, emit, cancel,
-            self.transport))
+            self.transport, check=check))
 
     def resume(self, asset, binding):
         """Follow a saved async media request again: status and result reads only, never a new submit."""
-        from . import studio_service_routes
         persisted, work = studio_service_routes.resume_work(asset, binding, self.transport)
         return self._run(asset, binding, persisted, work)
 
     def _run(self, asset, binding, persisted, work):
         from .fal_video import MonitoringPaused
-        if self.closed or len(self.active) >= 4:
+        if self.capacity() <= 0:
             raise GenerationError(n_("Wait for a running generation to finish (four jobs maximum)"))
         identity = asset["id"]
         directory = self.library.result_directory(identity)
@@ -436,15 +460,18 @@ class StudioJobs:
         self.active[identity], self.kinds[identity] = cancel, asset["kind"]
         persisted = dict(persisted)
 
-        def emit(data):
+        def save(data):
             persisted.update({k: v for k, v in data.items() if k != "_finished"})
             try:   # Survives a closed editor/app with no pump left for the event. Never credentials or reference URLs.
                 atomic_json(directory / "job-state.json", persisted)
             except OSError as error:   # A save refused (its file in use) never keeps the event from the pump.
                 print("Angelo: a generation's state could not be saved; it goes on:", type(error).__name__)
+
+        def emit(data):
+            save(dict(data, status="ready") if data.get("status") == "finishing" and data.get("files") else data)
             self.events.put((identity, data))
 
-        def run():
+        def generate_result():
             try:
                 result = work(directory, emit, cancel)
             except MonitoringPaused:
@@ -457,9 +484,21 @@ class StudioJobs:
                           **({"refused": True} if isinstance(error, BindingRefused) else {})}
             except Exception:
                 result = {"status": "failed", "error": n_("Generation couldn't complete. It wasn't retried; inspect provider history before retrying")}
-            emit(dict(result, _finished=True))
+            try:
+                if self.binary and asset["kind"] == "3D" and result.get("status") == "ready":
+                    save(result)
+                    self.events.put((identity, dict(result, status="finishing")))
+                    studio_model_review.prepare(self.binary, directory, result, cancel)
+            finally:
+                emit(dict(result, _finished=True))
+
+        def run():
+            try:
+                generate_result()
+            finally:
+                claim.close()
         # One that can't start holds none of the four places; its caller says why (``thread_start``).
-        thread_start.start(threading.Thread(target=lambda: (run(), claim.close()), daemon=True, name="AngeloGeneration"),
+        thread_start.start(threading.Thread(target=run, daemon=True, name="AngeloGeneration"),
                            lambda: (self.active.pop(identity, None), self.kinds.pop(identity, None), claim.close()))
 
     def pump(self):

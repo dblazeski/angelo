@@ -25,10 +25,14 @@ stay in English.
 
 import copy
 
+from . import project_media
 from .flow_spec import FORMAT as FLOW_FORMAT, NODE_WIDTHS, FlowError, normalize
 from .ui_text import n_
 
 FORMAT = "angelo.flow-template/1"
+TEMPLATE_KEY = "angelo_template"
+GEMINI_TRIPO = "gemini_to_tripo"
+RUN_IN_CHAT = n_("Run in chat")
 
 # Model-visible prompts (never translated). The parts-sheet wording is the research's final prompt:
 # a modest mannequin body (undressing wording is refused by image moderation), one column per slot,
@@ -156,6 +160,23 @@ TEMPLATES = {
                            {"from": "Reference", "to": "3D model", "input": "reference"},
                            {"from": "3D model", "to": "Place in scene", "input": "model"}]},
     },
+    GEMINI_TRIPO: {
+        "format": FORMAT, "id": GEMINI_TRIPO, "version": 1,
+        "title": n_("Gemini to Tripo 3D"),
+        "summary": n_("Describe an asset. Chat checks the Gemini image and the finished Tripo model"),
+        "inputs": [{"node": "Description", "kind": "TEXT", "label": n_("Description")}],
+        "review": ["Reference", "3D model"],
+        "roles": {"reference": {"kind": "IMAGE", "required": project_media.REFERENCE_MODEL,
+                                "options": {"gemini_images_api": {"resolution": "2K", "background": "transparent"}}},
+                  "mesh": {"kind": "3D", "required": project_media.MODEL, "options": {"tripo_api": {}}}},
+        "flow": {"nodes": _in_a_row([{"id": DESCRIPTION, "type": "TEXT"},
+                                     {"id": n_("Reference", "Angelo"), "type": "GENERATE_IMAGE", "role": "reference",
+                                      "fields": {"review": True}},
+                                     {"id": n_("3D model", "Angelo"), "type": "GENERATE_3D", "role": "mesh",
+                                      "fields": {"review": True}}], -420),
+                 "links": [{"from": "Description", "to": "Reference", "input": "prompt"},
+                           {"from": "Reference", "to": "3D model", "input": "reference"}]},
+    },
     "shot_to_video": {
         "format": FORMAT, "id": "shot_to_video", "version": 1,
         "title": n_("Shot to video"),
@@ -237,6 +258,10 @@ def template(template_id):
     return TEMPLATES.get(template_id)
 
 
+def runs_in_chat(tree):
+    return tree is not None and tree.get(TEMPLATE_KEY) == GEMINI_TRIPO
+
+
 def studio_ids():
     """The templates Media Studio's Workflows tab runs (marked ``studio``), in order."""
     return [key for key, value in TEMPLATES.items() if value.get("studio")]
@@ -245,6 +270,10 @@ def studio_ids():
 def _choose(role, entries):
     """The catalog entry a role resolves to: a ready preferred model first, then any ready entry of its kind."""
     ready = [entry for entry in entries if entry.get("kind") == role["kind"] and entry.get("ready")]
+    if "required" in role:
+        matches = [e for e in ready if e["id"] == role["required"] and e["mode"] in role["options"]
+                   and e.get("verified") and not e.get("team")]
+        return matches[0] if len(matches) == 1 else None
     for model in role["prefer"]:
         match = next((entry for entry in ready if entry["id"] == model), None)
         if match:

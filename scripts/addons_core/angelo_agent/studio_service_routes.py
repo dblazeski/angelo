@@ -10,9 +10,9 @@ from .provider_registry import PROVIDER_NAMES, SPECS
 
 ASYNC_IMAGE_MODES = frozenset({"fal_api", "higgsfield_api", "scenario_api", "magnific_api"})
 OVER_RECORD_KEYS = frozenset({
-    "task_id", "task_route", "preview_task_id", "progress", "status", "error", "files", "thumbnail",
+    "task_id", "task_route", "preview_task_id", "progress", "status", "error", "files", "thumbnail", "generation_receipt",
     "fal", "byteplus_task", "alibaba_task", "higgsfield_request", "higgsfield_kind", "scenario_job",
-    "magnific_task", "mcp_task", "queue_position",
+    "magnific_task", "mcp_task", "queue_position", "review_views", "review_source", "reference_sha256",
 })
 
 
@@ -93,14 +93,15 @@ def validate_service(mode, model, prompt, options, references):
     return False
 
 
-def start_work(asset, binding, options, references, transport):
+def start_work(asset, binding, options, references, transport, *, check=None):
     """Return a worker callable ``(directory, emit, cancel) -> dict`` for async/MCP services, or None."""
     kind, service = asset["kind"], binding.service
     model, prompt = asset["model_id"], asset["prompt"]
     if getattr(binding, "mcp", False):
         from . import mcp_media
         refs = dict(references) if kind == "VIDEO" and isinstance(references, dict) else list(references or ())
-        return lambda d, e, c: mcp_media.generate(binding, kind, model, prompt, dict(options), refs, d, e, c, transport)
+        return lambda d, e, c: mcp_media.generate(binding, kind, model, prompt, dict(options), refs, d, e, c, transport,
+                                                   check=check)
     if kind == "IMAGE" and service == "fal_api":
         from . import fal_video
         return lambda d, e, c: fal_video.generate_image(binding, model, prompt, dict(options), list(references), d, e, c, transport)

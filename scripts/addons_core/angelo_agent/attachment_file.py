@@ -372,14 +372,15 @@ def run(controller, call):
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise OSError(errno.EINVAL, "not a file")
             data = handle.read()
+        digest = hashlib.sha256(data).hexdigest()
         placed = write_copy(data, source.suffix, copies_folder(controller))
     except OSError as error:   # Never the error's file name: it is a private path.
         return {"error": UNAVAILABLE % (error.strerror or "error"), "error_code": "UNSUPPORTED", "scene_changed": False}
     except ValueError as error:   # A link on the way, a folder elsewhere.
         return {"error": UNAVAILABLE % str(error)[:200], "error_code": "UNSUPPORTED", "scene_changed": False}
     return bring_in({"reference": reference, "kind": record.get("kind"), "name": record.get("name"),
-                     "_copy": placed, "_sha256": hashlib.sha256(data).hexdigest()}, chat_of(controller),
-                    target=getattr(call, "attachment_target", None))
+                     "_copy": placed, "_sha256": digest}, chat_of(controller),
+                    target=getattr(call, "attachment_target", None), controller=controller)
 
 
 def discard(result):
@@ -388,7 +389,7 @@ def discard(result):
         remove_copy(result["_copy"])
 
 
-def bring_in(result, chat=None, *, target=None):
+def bring_in(result, chat=None, *, target=None, controller=None):
     """A copy's pending result (``_copy``, ``_sha256``) brought into the scene (main thread; ``attachment_import``): the
     tool's result, the copy removed whatever happened. Anything else (an error) comes back as it is. Text an importer
     or Blender wrote (an FBX error names the file it read) never carries the copy's path, its folders or the home
@@ -414,12 +415,12 @@ def bring_in(result, chat=None, *, target=None):
             return [said(item, depth + 1) for item in value]
         return value
     try:
-        return said(_brought_in(result, chat, lambda value, limit: without_paths(str(value), named)[:limit], target))
+        return said(_brought_in(result, chat, lambda value, limit: without_paths(str(value), named)[:limit], target, controller))
     finally:
         remove_copy(owned)
 
 
-def _brought_in(result, chat, text, target):
+def _brought_in(result, chat, text, target, controller):
     """``bring_in``'s work; ``text(error, limit)`` is an error's words without a local path, then cut."""
     from . import attachment_import
     from .refusal_codes import refusal_code, refusal_details
@@ -433,6 +434,9 @@ def _brought_in(result, chat, text, target):
     entered = False
     try:
         facts = attachment_import.inspect(copy)
+        if facts["kind"] == "model":
+            from . import project_media
+            project_media.verify_attachment(controller, digest)
         if target is None:
             from . import one_file_feedback
             raise one_file_feedback.refuse(NotImported, one_file_feedback.TARGET, code="STALE_CONTEXT")

@@ -142,11 +142,11 @@ BASE_SPECS = {
                           "base_url": "https://generativelanguage.googleapis.com/v1beta", "probe": "/models?pageSize=1000",
                           "auth_header": "x-goog-api-key", "kind": "IMAGE", "key_family": "google_ai_studio",
                           "docs": "https://ai.google.dev/gemini-api/docs/image-generation",
-                          # Google recommends 2.1 for new projects. A key whose
-                          # catalog doesn't list it keeps 2 as its default.
+                          # Preserve the existing default order for connected accounts.
                           "models": [_model("gemini-nano-banana-2.1", "Nano Banana 2.1", default=True),
                                      _model("gemini-3.1-flash-image", "Nano Banana 2"),
-                                     _model("gemini-3-pro-image", "Nano Banana Pro")]},
+                                     _model("gemini-3-pro-image", "Nano Banana Pro"),
+                                     _model("gemini-nano-banana-3", "Nano Banana 3")]},
     "seedream_api": {"group": GENAI, "provider": "BYTEPLUS", "method": "API_KEY", "runtime": None, "name": "BytePlus ModelArk",
                      "base_url": "https://ark.ap-southeast.bytepluses.com/api/v3", "probe": None, "kind": "IMAGE",
                      "docs": "https://docs.byteplus.com/en/docs/modelark/seedream-5-0-pro",

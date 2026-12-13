@@ -2341,8 +2341,16 @@ Standing instructions the person writes once and Angelo follows in every request
 ``project_rules.model_block``): sent whole to a new native context, again only when they change, and once as "none
 now" when they are removed. Never in the runtimes' base instructions, so the cached prefix never moves; the same
 block reaches Codex and Claude. They say what the person wants; they never grant anything: approvals, file roots
-and budgets stay host checks. Angelo still reads no ``CLAUDE.md``, ``AGENTS.md`` or rules file by itself (see "Web
-and file tools"); Rules is what replaces them.
+and budgets stay host checks.
+
+**Working folder.** At request preparation Angelo checks only the root ``AGENTS.md`` of the working folder the
+person attached to this chat. It uses the folder's read grant. Reference folders, parent and nested directories,
+and the location of the .blend do not supply instructions. The file must be UTF-8 and fit 16,384 characters.
+Angelo refuses invalid or oversized text in full. Choose **Review rules**, read the file and choose **Use** to
+apply it to subsequent requests. Reopen it from **Rules** to change the decision. Edit the file in its folder.
+The decision covers that folder's identity and the reviewed text. A changed file needs review again. Removing
+the file or switching folders removes its instructions on the next request. The optional ``angelo-3d`` block is
+described in `Generative Studio <generative_studio.rst>`_.
 
 **Review before use.** Every text has a decision, kept by the text's SHA-256 (never by the file it came from): Use,
 Don't use, or none yet. What applies is held in C (``rule_decisions`` by digest, and ``global_rules`` as the All

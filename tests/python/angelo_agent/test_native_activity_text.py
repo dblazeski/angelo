@@ -198,6 +198,37 @@ class TenseTests(unittest.TestCase):
         self.assertEqual(text.step_title(step(generate, result={"status": "running"})), "Generating media")
         self.assertEqual(text.step_title(step(generate, result={"status": "ready"})), "Generated media")
 
+    def test_generation_keeps_its_subject_and_ready_result_outside_groups(self):
+        from angelo_agent import studio_chat
+        from angelo_agent.studio_agent import StudioPending
+        pending = StudioPending(None, None, asset_id="model")
+        asset = {"kind": "3D", "status": "generating", "progress": 0}
+        row = step("angelo_studio_generate", "running", arguments={"prompt": "Green\n\nchair"},
+                   result=pending.progress(asset, "account"))
+        self.assertEqual(text.step_title(row), "Generating media · 3D · Green chair")
+        self.assertTrue(studio_chat.standalone(row))
+        self.assertIsNone(pending.progress(asset, "account"))
+        row["result"] = pending.progress(dict(asset, progress=27), "account")
+        self.assertIn("27%", text.step_title(row))
+        row["result"] = pending.progress(dict(asset, status="downloading"), "account")
+        self.assertEqual(text.step_title(row), "Downloading · 3D · Green chair")
+        row.update(arguments={"prompt": ""}, result=pending.progress(dict(asset, reference_names=["Blue pitcher"]), "account"))
+        self.assertEqual(text.step_title(row), "Generating media · 3D · Blue pitcher")
+        verdict = step("angelo_studio_asset", result=dict(kind="3D", prompt="Blue pitcher",
+                       verdict="ISSUE", evidence="Missing handle"))
+        self.assertTrue(studio_chat.standalone(verdict))
+        self.assertEqual(text.step_title(verdict), "ISSUE · Missing handle · 3D · Blue pitcher")
+        for value, status in (("ISSUE", "problems"), ("UNCHECKED", "warnings"), ("PASS", "done")):
+            verdict["result"]["verdict"] = value
+            self.assertEqual(text.step_status(verdict), status)
+        for kind, label in (("IMAGE", "Image"), ("VIDEO", "Video"), ("3D", "3D")):
+            row.update(status="completed", result=dict(id="model", status="ready", kind=kind, prompt="Green chair"))
+            self.assertTrue(studio_chat.standalone(row))
+            self.assertEqual(text.step_title(row), f"Generated media · {label} · Green chair")
+            self.assertFalse(studio_chat.has_preview(row))
+            row["result"]["views"] = ["preview"]
+            self.assertTrue(studio_chat.has_preview(row))
+
     def test_a_consultation(self):
         from angelo_agent.chat_titles import tool_title
         self.assertEqual(text.step_title(step("angelo_delegate", "queued", arguments={"model": "Sol"})), "Consult Sol")

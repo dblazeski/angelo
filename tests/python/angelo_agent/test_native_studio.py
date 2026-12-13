@@ -97,7 +97,7 @@ class StudioStateTests(unittest.TestCase):
         health = {"one": CheckResult("verified", "", True, SPECS["gemini_images_api"]["models"]),
                   "two": CheckResult("failed", "")}
         choices = model_options("IMAGE", records, health)
-        self.assertEqual(len([m for m in choices if m["mode"] == "gemini_images_api"]), 6)
+        self.assertEqual(len([m for m in choices if m["mode"] == "gemini_images_api"]), 8)
         self.assertTrue(all(m["ready"] for m in choices if m["connection"] == "one"))
         self.assertFalse(any(m["ready"] for m in choices if m["connection"] == "two"))
         self.assertFalse(any(m["ready"] for m in choices if not m["connection"]))

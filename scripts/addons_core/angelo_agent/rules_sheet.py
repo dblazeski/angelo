@@ -18,7 +18,7 @@ lists the scripts the person remembered for this project (``reviewed_scripts``) 
 Main thread.
 """
 
-from . import project_rules, project_rules_host
+from . import folder_rules, project_rules, project_rules_host
 from .composer_edit import History
 from .ui_text import iface_, n_, notice
 
@@ -51,6 +51,10 @@ TOO_LONG = n_("Rules can be at most {limit} characters. These have {count}.")
 BAD_TEXT = n_("Rules can't hold control, invisible or text-direction characters.")
 CHANGED_TEXT = n_("These rules changed after the page showed them. Check them and press again.")
 NO_PROJECT_TEXT = n_("This file's rules can't be read: they are too long to be rules.")
+ABOUT_FOLDER = n_("Review AGENTS.md from the working folder. Use these rules only if you trust the file. "
+                  "To edit the rules, change AGENTS.md and open this page again.")
+SAVED_FOLDER = n_("Angelo will use this working folder's AGENTS.md from your next message.")
+STALE_FOLDER = n_("AGENTS.md or the working folder changed. Close this page and review the current file.")
 
 
 class RulesLine:
@@ -75,27 +79,38 @@ def _loaded(ui, scope):
         return "", (NO_PROJECT_TEXT, {})
 
 
-def scopes():
+def scopes(controller=None):
     """The page's tabs: Scripts only while Always run is offered (``reviewed_scripts.OFFERED``)."""
     from . import reviewed_scripts
-    return ("project", "global", "scripts") if reviewed_scripts.OFFERED else ("project", "global")
+    tabs = ("project", "global", "scripts") if reviewed_scripts.OFFERED else ("project", "global")
+    folder = getattr(controller, "folder_rules", None)
+    return tabs + ("folder",) if folder and folder.text else tabs
 
 
 def open_sheet(state, controller, scope="project", review=False, ui=None):
     """Show the page in this chat area (``state``) for ``scope``; switching scope keeps the draft set aside."""
     if ui is None:
         from . import ui
-    if scope not in scopes():
+    if scope not in scopes(controller):
         scope = "project"
     sheet = state.get("rules_sheet")
     aside = sheet["aside"] if sheet is not None else {key: state.pop(key) for key in COMPOSER_KEYS if key in state}
     for key in COMPOSER_KEYS:
         state.pop(key, None)
-    text, error = _loaded(ui, scope)
-    review = review and scope == "project" and getattr(getattr(controller, "rules_standing", None),
-                                                       "project_state", None) == "review"
+    folder = None
+    if scope == "folder":
+        try:
+            folder = folder_rules.read(controller)
+        except (OSError, ValueError):
+            folder = None
+        text, error = (folder.text, "") if folder and folder.text else ("", (STALE_FOLDER, {}))
+        review = True
+    else:
+        text, error = _loaded(ui, scope)
+        review = review and scope == "project" and getattr(getattr(controller, "rules_standing", None),
+                                                           "project_state", None) == "review"
     state["rules_sheet"] = {"scope": scope, "review": review, "line": RulesLine(text), "loaded": text,
-                            "error": error, "aside": aside, "session": controller.state["id"]}
+                            "error": error, "aside": aside, "session": controller.state["id"], "folder": folder}
     state.pop("popover", None)
     state["focus_request"] = True   # The composer takes the keyboard: typing goes into the rules.
 
@@ -125,12 +140,12 @@ def is_open(state):
     return bool(state) and state.get("rules_sheet") is not None
 
 
-def shown_digest(text):
+def shown_digest(text, folder=None):
     """The digest of the rules text the page shows (``text``, as the composer draws it), or None when it can't be
     kept: the value the page's Save and Use, and the composer's Send, carry while it is open, so C tickets the
     person's press by the text they saw (round 1, R-3)."""
     try:
-        return project_rules.digest(text)
+        return folder.digest(text) if folder else project_rules.digest(text)
     except project_rules.RulesError:
         return None
 
@@ -153,11 +168,31 @@ def _checked(sheet, body):
         return None
 
 
+def _decide_folder(state, controller, ui, pressed, use):
+    sheet = state["rules_sheet"]
+    loaded = sheet["folder"]
+    try:
+        current = folder_rules.read(controller)
+    except (OSError, ValueError):
+        current = None
+    if (not loaded or not loaded.text or current != loaded or sheet["line"].body != loaded.text
+            or pressed != loaded.digest(loaded.text) or sheet["session"] != controller.state["id"]):
+        sheet["error"] = (STALE_FOLDER, {})
+        return False
+    project_rules_host.store(controller.store.directory).decide(loaded.text, use, folder=loaded.folder)
+    close_sheet(state, controller)
+    project_rules_host.apply(ui, controller)
+    controller.emit("message", {"role": "system", "notice": True, **notice(SAVED_FOLDER if use else DECLINED)})
+    return True
+
+
 def save(state, controller, ui, pressed=None):
     """Save (or, in a review, Use): the page's text becomes the rules where its scope keeps them, decided Use. Only
     the text the press was drawn with (``pressed``, its ``shown_digest``): text put in the box after the page drew
     it is never kept, and the page stays open on it."""
     sheet = state.get("rules_sheet")
+    if sheet and sheet["scope"] == "folder":
+        return _decide_folder(state, controller, ui, pressed, True)
     value = _checked(sheet, sheet["line"].body) if sheet is not None else None
     if value is None:
         return False
@@ -201,11 +236,13 @@ def dispatch(state, controller, action, value, ui=None):
     if action in ("send", PREFIX + "save"):
         return save(state, controller, ui, value)
     if action == PREFIX + "decline":
+        if state["rules_sheet"]["scope"] == "folder":
+            return _decide_folder(state, controller, ui, value, False)
         return decline(state, controller, ui)
     if action == PREFIX + "cancel":
         close_sheet(state, controller)
         return True
-    if action == PREFIX + "scope" and value in scopes() and not state["rules_sheet"]["review"]:
+    if action == PREFIX + "scope" and value in scopes(controller) and not state["rules_sheet"]["review"]:
         open_sheet(state, controller, scope=value, ui=ui)
         return True
     return False
@@ -217,7 +254,7 @@ def _scripts_action(state, controller, action, value, ui):
     if action == PREFIX + "revoke":
         project = controller.script_review_project()
         return bool(project) and reviewed_scripts.store(controller.store.directory).revoke(project, value)
-    if action == PREFIX + "scope" and value in scopes():
+    if action == PREFIX + "scope" and value in scopes(controller):
         open_sheet(state, controller, scope=value, ui=ui)
         return True
     if action == PREFIX + "cancel":
@@ -245,7 +282,8 @@ def _layout(view, sheet, controller, viewport):
     x, w = vx + 12, vw - 24
     scripts = sheet["scope"] == "scripts"
     about, listed = _script_rows(controller) if scripts else (iface_(
-        ABOUT_REVIEW if sheet["review"] else ABOUT_GLOBAL if sheet["scope"] == "global" else ABOUT_PROJECT), [])
+        ABOUT_FOLDER if sheet["scope"] == "folder" else ABOUT_REVIEW if sheet["review"]
+        else ABOUT_GLOBAL if sheet["scope"] == "global" else ABOUT_PROJECT), [])
     rows = [row for row, _ in view.wrap(about, w - 32, 12, view._font)]
     errors = [row for row, _ in view.wrap(error_text(sheet), w - 32, 12, view._font)] if sheet["error"] else []
     natural = 36 + 38 + 26 + 18 * (len(rows) + len(errors)) + 30 * len(listed) + 52
@@ -275,7 +313,7 @@ def draw(view, state, controller, viewport, width, height, shown=None):
     if sheet["session"] != controller.state["id"]:
         close_sheet(state, controller)
         return
-    sheet["shown"] = shown_digest(sheet["line"].body if shown is None else shown)
+    sheet["shown"] = shown_digest(sheet["line"].body if shown is None else shown, sheet.get("folder"))
     rect, rows, errors, listed, scripts, _natural = _layout(view, sheet, controller, viewport)
     x, y, w, h = rect
     beneath, state["hits"] = state["hits"], []   # Its own hits, then the cover over what it is drawn on (the end).
@@ -286,8 +324,10 @@ def draw(view, state, controller, viewport, width, height, shown=None):
     top = y + h - 30
     view.text(iface_(TITLE), x + 16, top, 16)
     tab_x = x + 16
-    for scope, label in zip(scopes(), (PROJECT, GLOBAL, SCRIPTS)):
-        label = iface_(label)
+    for scope in scopes(controller):
+        if sheet["scope"] == "folder" and scope != "folder":
+            continue
+        label = iface_({"project": PROJECT, "global": GLOBAL, "scripts": SCRIPTS, "folder": folder_rules.NAME}[scope])
         tab_w = view.measure(label, 12) + 24
         chosen = sheet["scope"] == scope
         view.shape(tab_x, top - 40, tab_w, 26, tk.HIGHLIGHT if chosen else tk.CANVAS, 13)
@@ -310,7 +350,8 @@ def draw(view, state, controller, viewport, width, height, shown=None):
         view.text(remove, x + w - 4 - remove_w, line_y - 4, 12, tk.TEXT)
         state["hits"].append(((x + w - 16 - remove_w, line_y - 12, remove_w, 26), PREFIX + "revoke", key))
         line_y -= 30
-    buttons = (((CLOSE, "cancel"),) if scripts else ((DONT_USE, "decline"), (USE, "save")) if sheet["review"]
+    buttons = (((CLOSE, "cancel"),) if scripts or (sheet["scope"] == "folder" and sheet["error"])
+               else ((DONT_USE, "decline"), (USE, "save")) if sheet["review"]
                else ((CANCEL, "cancel"), (SAVE, "save")))
     right = x + w - 16
     for label, action in reversed(buttons):
@@ -320,7 +361,8 @@ def draw(view, state, controller, viewport, width, height, shown=None):
         primary = action == "save"
         view.shape(right, y + 12, button_w, 30, tk.TEAL if primary else tk.CANVAS, 8)
         view.text(label, right + 14, y + 23, 12, tk.CANVAS if primary else tk.TEXT)
-        state["hits"].append(((right, y + 12, button_w, 30), PREFIX + action, sheet["shown"] if primary else None))
+        ticket = primary or (action == "decline" and sheet["scope"] == "folder")
+        state["hits"].append(((right, y + 12, button_w, 30), PREFIX + action, sheet["shown"] if ticket else None))
         right -= 8
     from .chat_covers import cover
     own, state["hits"] = state["hits"], beneath

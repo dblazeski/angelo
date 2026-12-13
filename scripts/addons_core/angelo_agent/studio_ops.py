@@ -310,7 +310,7 @@ def start_job(kind, prompt, model, folder, options, references, inputs=None, pri
     if binding.scope_digest() != scope:
         raise ValueError(KEY_CHANGED)
     library()
-    if len(core._jobs.active) >= 4:
+    if core._jobs.capacity() <= 0:
         raise ValueError(n_("Four generations are already running"))
     asset = library().add(kind, prompt, model["name"], model["connection"], folder, mode=binding.mode,
                           model_id=model["id"], options=dict(options), reference_names=[r["name"] for r in references],

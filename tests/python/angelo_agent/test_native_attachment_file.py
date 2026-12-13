@@ -170,7 +170,7 @@ class Chat:
 
     def __init__(self, state_dir, session=None):
         self.state = {"id": session or str(uuid.uuid4()), "messages": [], "options": {}}
-        self.store = SimpleNamespace(session_id=self.state["id"])   # Its session file's name (sessions.SessionStore).
+        self.store = SimpleNamespace(session_id=self.state["id"], directory=state_dir)
         self.references = ReferenceStore(state_dir, self.state["id"])
         self.turn_attachments, self.remote_executor = [], None
         self.workspace = Path(state_dir) / "workspace"   # The file workspace every chat shares (Controller.workspace).
@@ -419,6 +419,17 @@ class BringInTests(unittest.TestCase):
             result = self.run_tool(record["id"])
         self.assertIn("packed picture isn't the attached file", result["error"])
         self.assertEqual((list(BPY.data.images), BPY.undo_steps, result["scene_changed"]), ([], [], False))
+        self.assertNothingKept()
+
+    def test_project_policy_checks_a_non_glb_model_before_import(self):
+        from angelo_agent import project_media
+        record = self.chat.attach(self.folder, "Bracket.stl", STL)
+        with (mock.patch.object(project_media, "verify_attachment", side_effect=ValueError(project_media.MISMATCH)) as verify,
+              mock.patch.object(attachment_import, "model") as imported):
+            result = self.run_tool(record["id"])
+        verify.assert_called_once_with(self.chat, hashlib.sha256(STL).hexdigest())
+        imported.assert_not_called()
+        self.assertFalse(result["scene_changed"])
         self.assertNothingKept()
 
     def test_a_model_comes_in_through_the_import_and_comes_back_as_objects(self):

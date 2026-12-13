@@ -80,7 +80,7 @@ class RunApprovalTests(unittest.TestCase):
             angelo_flow_run_lines=self.lines, invoke_props_dialog=lambda op, **kwargs: {'RUNNING_MODAL'}))
         flow_ui._dialog.clear()
         self.patches = [mock.patch.dict(sys.modules, MODULES),
-                        mock.patch.object(flow_ui, "_tree", lambda name: SimpleNamespace(name=name)),
+                        mock.patch.object(flow_ui, "_tree", lambda name: SimpleNamespace(name=name, get=lambda key: None)),
                         mock.patch.object(flow_ui, "build_plan", lambda tree, window, scope, node: (FLOW, PLAN)),
                         mock.patch.object(flow_ui, "connection_needs", lambda *args, **kwargs: {}),
                         mock.patch.object(flow_ui.flow_host, "connected_kinds", lambda: set()),
@@ -108,6 +108,34 @@ class RunApprovalTests(unittest.TestCase):
             item.include = item.node == "Cheap"   # The person unticks Expensive.
         self.draw(op, whole)
         return op.execute(self.context)
+
+    def test_run_in_chat_sends_the_flow_revision_and_no_draft_or_paid_job(self):
+        import angelo_agent
+        from angelo_agent import project_rules_host
+        from angelo_agent.flow_spec import revision
+        tree = SimpleNamespace(name="Ceramics", get=lambda key: "gemini_to_tripo")
+        chat = mock.Mock(folder_rules=SimpleNamespace(state="applied", policy={"reference_model": "gemini-nano-banana-3"}))
+        chat.turn_running.return_value = False
+        console = mock.Mock()
+        with (mock.patch.object(flow_ui, "_tree", return_value=tree),
+              mock.patch.object(flow_ui.flow_tree, "tree_flow", return_value=FLOW),
+              mock.patch.object(project_rules_host, "apply"),
+              mock.patch.object(angelo_agent, "ui", SimpleNamespace(get_controller=lambda: chat), create=True),
+              mock.patch.object(angelo_agent, "console", console, create=True)):
+            op = self.operator()
+            op.tree, op.scope, op.node = tree.name, "NODE", "Reference"
+            self.assertEqual(angelo_guard_twin.harness(op.invoke, self.context, None), {"FINISHED"}, op.reports)
+            console.send_message.assert_called_once()
+            args, kwargs = console.send_message.call_args
+            self.assertIs(args[0], chat)
+            self.assertIn(tree.name, args[1])
+            self.assertIn(revision(FLOW), args[1])
+            self.assertIn('"scope": "NODE", "node": "Reference"', args[1])
+            self.assertEqual(kwargs, {"references": [], "run_chosen_tools": False})
+            self.assertEqual(self.started, [])
+            chat.folder_rules.state = "review"
+            self.assertEqual(angelo_guard_twin.harness(op.invoke, self.context, None), {"CANCELLED"})
+            console.send_message.assert_called_once()
 
     def test_escape_drops_only_its_own_dialog(self):
         """Codex r2 NIT: Escape left the dismissed dialog's plan and rows until the next invoke."""

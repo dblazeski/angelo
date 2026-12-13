@@ -42,8 +42,9 @@ def check(name, value, detail=None):
 
 def fixture(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5)
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB')
+    bpy.ops.mesh.primitive_monkey_add()
+    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', export_meshopt_compression_enable=True)
+    check("compressed_model", b"EXT_meshopt_compression" in path.read_bytes())
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -58,7 +59,7 @@ def preview_size(blend):
 
 
 def main():
-    from angelo_agent import studio_assets, studio_assets_host as host
+    from angelo_agent import studio_assets, studio_assets_host as host, studio_model_review, view_pixels
     from angelo_agent.studio_state import StudioLibrary
     bpy.context.preferences.use_preferences_save = False
 
@@ -70,7 +71,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="angelo-studio-previews-") as scratch:
         scratch = Path(scratch)
         os.environ["ANGELO_LIBRARY_DIR"] = str(scratch / "media-studio")
+        for label, alpha in (("opaque", (255, 255)), ("empty", (0, 0)), ("cutout", (0, 255))):
+            path = scratch / (label + ".png")
+            path.write_bytes(view_pixels.encode_rgba_png([[[120, 80, 50, value] for value in alpha]]))
+            try:
+                studio_model_review.check_transparency(path)
+                valid = True
+            except ValueError:
+                valid = False
+            check("transparency_" + label, valid == (label == "cutout"))
         fixture(scratch / "model.glb")
+        review = {"files": ["model.glb"], "thumbnail": ""}
+        studio_model_review.prepare(bpy.app.binary_path, scratch, review, threading.Event())
+        views = review.get("review_views", [])
+        check("two_model_views", len(views) == 2 and review["thumbnail"] == views[0], review)
+        check("distinct_views", len({(scratch / name).read_bytes() for name in views}) == 2)
+        for name in views:
+            image = bpy.data.images.load(str(scratch / name))
+            check(name, tuple(image.size) == (512, 512) and max(image.pixels[3::4]) > 0)
+            bpy.data.images.remove(image)
+        check("review_leaves_scene_empty", not bpy.context.scene.objects)
         library, directory = host.directories()
         host.ensure_registered()
         studio = StudioLibrary(library)

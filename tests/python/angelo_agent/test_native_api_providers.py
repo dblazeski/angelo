@@ -359,6 +359,10 @@ class ApiProviderTests(unittest.TestCase):
         result = check_connection("gemini_images_api", KEY, lambda request: response)
         self.assertEqual([m["name"] for m in result.models], ["Nano Banana 2.1", "Nano Banana 2", "Nano Banana Pro"])
         self.assertEqual([m["id"] for m in result.models if m["default"]], ["gemini-nano-banana-2.1"])
+        response["models"].append({"name": "models/gemini-nano-banana-3"})
+        result = check_connection("gemini_images_api", KEY, lambda request: response)
+        self.assertEqual(result.models[-1]["name"], "Nano Banana 3")
+        self.assertEqual([m["id"] for m in result.models if m["default"]], ["gemini-nano-banana-2.1"])
 
     def test_credit_checks_are_non_generation_and_keep_decimal_balances(self):
         for mode, response in (("tripo_api", {"code": 0, "data": {"balance": 42.25}}), ("meshy_api", {"balance": 0})):

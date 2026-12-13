@@ -64,8 +64,8 @@ def set_preview(target, path):
         bpy.data.images.remove(image)
 
 
-def render_preview(objects, path):
-    """A Workbench picture of a model that came without one: framed from the front, above."""
+def render_preview(objects, path, *, direction=(0.0, -1.0, 0.55), size=PREVIEW):
+    """A Workbench picture framed around the imported meshes."""
     scene = bpy.context.scene
     points = [o.matrix_world @ Vector(c) for o in objects if o.type == 'MESH' for c in o.bound_box]
     if not points:
@@ -75,14 +75,14 @@ def render_preview(objects, path):
     centre, radius = (low + high) / 2, max((high - low).length / 2, 1e-4)
     camera = bpy.data.objects.new("Preview", bpy.data.cameras.new("Preview"))
     scene.collection.objects.link(camera)
-    direction = Vector((0.0, -1.0, 0.55)).normalized()
+    direction = Vector(direction).normalized()
     camera.location = centre + direction * radius * 3.2
     camera.rotation_euler = (-direction).to_track_quat('-Z', 'Y').to_euler()
     camera.data.lens = 50
     scene.camera = camera
     render = scene.render
     render.engine = 'BLENDER_WORKBENCH'
-    render.resolution_x = render.resolution_y = PREVIEW
+    render.resolution_x = render.resolution_y = size
     render.resolution_percentage = 100
     render.film_transparent = True
     render.image_settings.file_format = 'PNG'

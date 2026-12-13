@@ -279,7 +279,24 @@ class FlowRunTests(unittest.TestCase):
         self.assertTrue(run.finished)
         result = run.result()
         self.assertEqual((result["status"], result["generations_started"], result["automatic_retries"]), ("DONE", 6, 0))
+        self.assertEqual(result["visual_check"]["assets"], [host.started[-1][1]])
         self.assertNotIn("review_stop", result)
+
+    def test_one_required_reference_goes_to_visual_review(self):
+        flow, assets = hero_flow(variants=1), library()
+        host = FakeHost(flow, assets)
+        run_plan = plan(flow, host.states())
+        run_plan["lines"][0]["review_required"] = True
+        selection = select(run_plan, flow)
+        run = FlowRun("Hero", selection["now"], host, later=selection["later"], stops=selection["stops"])
+        run.tick()
+        identity = host.started[0][1]
+        assets[identity]["reference_sha256"] = "a" * 64
+        host.finish()
+        run.tick()
+        result = run.result()
+        self.assertEqual(result["visual_check"]["assets"], [identity])
+        self.assertIn("angelo_studio_asset", result["review_stop"]["next"])
 
     def test_review_stop_reports_the_choice_and_remaining_steps(self):
         flow, assets = hero_flow(), library()
@@ -291,6 +308,7 @@ class FlowRunTests(unittest.TestCase):
         run.tick()
         result = run.result()
         self.assertEqual(result["review_stop"]["node"], "Sheet")
+        self.assertNotIn("visual_check", result)
         self.assertEqual(len(result["review_stop"]["pick_from"]), 4)
         self.assertEqual(result["review_stop"]["remaining_steps"], ["Turnaround", "Mesh"])
 

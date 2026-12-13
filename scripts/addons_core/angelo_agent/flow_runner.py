@@ -213,6 +213,12 @@ class FlowRun:
         result = {"run_id": self.id, "flow": self.flow_name, "status": summary, "steps": steps,
                   "generations_started": sum(len(s["assets"]) for s in self.steps.values()),
                   "automatic_retries": 0}
+        outputs = [identity for step in steps for identity in step["outputs"]
+                   if (asset := self.host.asset(identity)) and asset.get("status") == "ready"
+                   and (self.lines[step["node"]].get("type") == "GENERATE_3D" or asset.get("reference_sha256"))]
+        if outputs:
+            result["visual_check"] = {"assets": outputs, "next": "Inspect each listed asset with angelo_studio_asset "
+                                      "and preview=true. Report visual issues for each before use."}
         if self.refusal:
             result["stopped_because"] = self.refusal
         review = self.review_node()
@@ -221,6 +227,8 @@ class FlowRun:
                                      "remaining_steps": list(self.later),
                                      "next": "Show the user the variants. After they choose (angelo_flow_choose), "
                                              "run DOWNSTREAM from this step for a new approval."}
+            if self.lines[review].get("review_required") and self.lines[review]["variants"] == 1 and outputs:
+                result["review_stop"]["next"] = result["visual_check"]["next"]
         elif self.later:
             result["remaining_steps"] = list(self.later)
         return result

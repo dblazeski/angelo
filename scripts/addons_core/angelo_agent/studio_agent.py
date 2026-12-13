@@ -17,12 +17,12 @@ import threading
 import uuid
 from pathlib import Path
 
-from . import change_clock, thread_start
+from . import change_clock, folder_rules, project_media, thread_start
 from .refusal_codes import RefusalError, coded
 from .studio_generation import GenerationError, validate_generation, public_url
 from .studio_spec import validate_studio
 from .studio_agent_video import kind_of, price_note, reference_list, video_generation, video_price
-from .studio_agent_3d import model_price, model_price_note, model_prices
+from .studio_agent_3d import catalog_models, model_metadata, model_price_note
 from .studio_controls import capabilities, generation_options  # noqa: F401 - re-exported: flows and tests import them here
 from .checkpoints import _transaction
 from .checkpoint_policy import MAX_CREATED_FILE, _file_info, _open_file, _private_directory, _unlink_file
@@ -87,6 +87,14 @@ class StudioPending:
         self._poll, self._cancel, self._cleanup = poll, cancel, cleanup
         self.asset_id, self.account = asset_id, account
         self.closed = False
+        self.last_progress = None
+
+    def progress(self, asset, account):
+        current = (asset.get("status"), asset.get("progress"))
+        if self.last_progress != current:
+            self.last_progress = current
+            return {"asset_id": self.asset_id, "kind": asset.get("kind"), "status": current[0],
+                    "progress": current[1], "account": account, "reference_names": asset.get("reference_names", [])}
 
     def poll(self):
         result = self._poll()
@@ -174,15 +182,31 @@ class StudioAgent:
             return (choice, binding) + video_generation(self, choice, args)
         if args.get("frames"):
             raise RefusalError("Frames are for video models; pass images as references", code="VALIDATION")
-        options = generation_options(choice["mode"], choice["id"], args.get("options", {}))
+        supplied = args.get("options", {})
+        kind = kind_of(choice["mode"], choice["id"])
+        settings = folder_rules.policy(self.controller)
+        if settings and kind == "3D":
+            options = project_media.required_options(choice, binding, supplied)
+        else:
+            if settings and settings.get("image_background"):
+                supplied = {"background": settings["image_background"], **supplied}
+                project_media.require_image(choice, supplied)
+            options = generation_options(choice["mode"], choice["id"], supplied)
         references = self.references(args)
+        if kind == "3D" and settings and settings.get("reference_model"):
+            if len(references) != 1 or args["references"][0]["source"] != "ASSET":
+                raise RefusalError(project_media.REFERENCE_REQUIRED, code="VALIDATION")
+            references[0]["reference_image"] = project_media.reviewed_image(self.controller, self.library, args["references"][0]["id"])
         self.folder(args.get("folder", ""))
         validate_generation(choice["mode"], choice["id"], args["prompt"], options, references)
+        if choice.get("mcp") and options == project_media.DETAILED:
+            from . import mcp_sessions, tripo_mcp
+            tripo_mcp.require_tools(mcp_sessions.tools_for(choice["connection"]), references)
         return choice, binding, options, references
 
     def usage_details(self, name, args):
         if name == "angelo_studio_generate":
-            choice, _, options, refs = self.generation(args)
+            choice, binding, options, refs = self.generation(args)
             billing = (" · Angelo team" if choice.get("team")
                        else " · Subscription" if choice.get("mcp")
                        else " · API billing" + (" · unverified access" if not choice["verified"] else ""))  # i18n: stored on the call and in chat rows, shown by studio_approvals; kept English
@@ -196,7 +220,7 @@ class StudioAgent:
             from .provider_registry import PROVIDER_NAMES, SPECS   # Two accounts may share a name: say whose.
             provider = PROVIDER_NAMES.get(SPECS.get(choice["mode"], {}).get("provider"), "")
             label = choice["account"] + " · " + choice["name"] + (" · " + provider if provider else "") + billing
-            return label, (choice["mode"], bool(choice.get("team")))
+            return label, (binding.mode if choice.get("mcp") else choice["mode"], bool(choice.get("team")))
         if name == "angelo_studio_enhance":
             return self.enhancer(args)["label"], None
         return "", None
@@ -211,9 +235,9 @@ class StudioAgent:
             choice, binding, options, refs = self.generation(args)
             # Key rotation/account deletion and edited references invalidate the
             # exact approval. The digest is runtime-only and never persisted.
-            return (choice["connection"], choice["mode"], binding.model_ids, binding.verified,
+            return (choice["connection"], binding.mode if choice.get("mcp") else choice["mode"], binding.model_ids, binding.verified,
                 binding.scope_digest(), json.dumps(options, sort_keys=True),
-                tuple(fingerprint(r["path"]) if r.get("path") else r["url"] for r in reference_list(refs)),
+                tuple((fingerprint(r["path"]), r.get("reference_image")) if r.get("path") else r["url"] for r in reference_list(refs)),
                 len(args.get("frames", [])), args.get("folder", ""), bool(choice.get("team")))
         if name == "angelo_studio_enhance":
             return self.enhancer(args)["signature"]
@@ -231,6 +255,7 @@ class StudioAgent:
             if index >= len(asset["files"]):
                 raise RefusalError("Choose an existing output index", code="VALIDATION")
             path = self.library.checked_file(asset, asset["files"][index])
+            project_media.verify(self.controller, asset, path)
             signature = (signature, fingerprint(path))
             if name == "angelo_studio_import_3d" and (asset["kind"] != "3D" or path.suffix.lower() != ".glb"):
                 raise RefusalError("Choose a ready, self-contained 3D GLB", code="VALIDATION")
@@ -247,29 +272,26 @@ class StudioAgent:
         return signature
 
     def describe_asset(self, asset, preview=False):
-        keys = {"id", "kind", "prompt", "model", "model_id", "connection", "folder", "status", "created", "progress", "error", "task_id", "preview_task_id", "options", "files", "reference_names", "price"}
+        keys = {"id", "kind", "prompt", "model", "model_id", "connection", "folder", "status", "created", "progress", "error", "task_id", "preview_task_id", "options", "files", "reference_names", "price", "generation_receipt"}
         result = {k: v for k, v in asset.items() if k in keys}
         result["automatically_imported"] = False  # Library operations never insert scene objects.
         if preview and asset.get("status") == "ready":
-            filename = (asset.get("files") or [""])[0] if asset["kind"] == "IMAGE" else asset.get("thumbnail")
-            if filename:
-                try:
-                    path = self.library.checked_file(asset, filename)
-                    result["views"] = self.preview(path)
-                except (ValueError, OSError, RuntimeError):
-                    result["preview_note"] = "Preview unavailable or exceeds chat image bounds; saved output is retained"
+            from . import studio_model_review
+            studio_model_review.preview(self, asset, result)
         return result
 
     def execute(self, name, arguments):
         args = validate_studio(name, arguments)
         self.refresh()
         if name == "angelo_studio_catalog":
-            from . import model_routes
-            entries = [dict(m, controls=capabilities(m["mode"], m["id"]), **model_prices(m),
-                            **model_routes.catalog_metadata(m)) for m in self.catalog()]
+            catalog = catalog_models(self.controller, self.catalog())
             # Never expose credentials, profiles or runtime objects.
-            return {"models": entries, "kinds": ["IMAGE", "3D", "VIDEO"], "enhance": self._enhancer_status(), "enhancement_accounts": self.enhancement_accounts(),
-                "billing": "Separate GenAI API accounts, NOT coding subscriptions", "concurrent_jobs_max": 4}
+            return {**catalog, "kinds": ["IMAGE", "3D", "VIDEO"], "enhance": self._enhancer_status(), "enhancement_accounts": self.enhancement_accounts(),
+                "billing": "Separate GenAI API accounts or provider subscriptions, NOT coding subscriptions",
+                "concurrent_jobs_max": self.jobs.MAX_JOBS, "available_jobs": self.jobs.capacity(),
+                "batch": "Always submit independent generations together within available slots and provider limits. "
+                         "If calls run one at a time, use a Generation Flow for independent steps when permitted. "
+                         "Keep approvals, dependencies and required review stops."}
         if name == "angelo_studio_list":
             kind, folder, query = args.get("kind", "ALL"), args.get("folder", "ALL"), args.get("query", "")
             if folder not in {"ALL", "UNFILED"}:
@@ -280,10 +302,14 @@ class StudioAgent:
             return {"assets": [{k: a.get(k) for k in ("id", "kind", "prompt", "model", "status", "progress", "folder")} for a in items[offset:offset + limit]],
                 "total": len(items), "offset": offset, "more": offset + limit < len(items), "folders": list(self.library.folders.values())[:200]}
         if name == "angelo_studio_asset":
-            return self.describe_asset(self.asset(args["asset_id"]), args.get("preview", True))
+            asset = self.asset(args["asset_id"])
+            if "review" in args:
+                from . import studio_model_review
+                return studio_model_review.verdict(self.controller, asset, args["review"])
+            return self.describe_asset(asset, args.get("preview", True))
         if name == "angelo_studio_generate":
             choice, binding, options, refs = self.generation(args)
-            if self.jobs.closed or len(self.jobs.active) >= 4:
+            if self.jobs.capacity() <= 0:
                 raise GenerationError("Wait for a generation to finish (four jobs maximum)")
             asset_kind = kind_of(choice["mode"], choice["id"])
             video = asset_kind == "VIDEO"
@@ -291,9 +317,9 @@ class StudioAgent:
                 args.get("folder", ""), mode=choice["mode"], model_id=choice["id"], options=options,
                 reference_names=[r["name"] for r in reference_list(refs)],
                 **({"price": video_price(choice, options, refs)} if video
-                   else {"price": model_price(choice, options, refs)} if asset_kind == "3D" else {}))
+                   else model_metadata(choice, options, refs) if asset_kind == "3D" else {}))
             try:
-                self.jobs.start(asset, binding, options, refs)
+                project_media.start(self.jobs, self.controller, asset, binding, options, refs)
             except Exception:
                 self.library.update(dict(asset, status="failed", error="Job could not start; no automatic retry"))
                 raise
@@ -302,7 +328,9 @@ class StudioAgent:
                 # rescan/read the entire on-disk library on every 20 ms UI tick.
                 self.jobs.pump()
                 current = self.asset(asset["id"])
-                if current["status"] not in {"ready", "failed", "stopped"}:
+                if asset_kind == "3D" and current["status"] == "finishing" and current.get("files") and not hasattr(pending, "stopped_result"):
+                    pending.stopped_result = self.describe_asset(dict(current, status="ready"), preview=True)
+                if asset["id"] in self.jobs.active or current["status"] not in {"ready", "failed", "stopped"}:
                     return None
                 result = self.describe_asset(current, preview=True)
                 if current["status"] != "ready":
@@ -310,8 +338,9 @@ class StudioAgent:
                 return result
             # A video is never cancelled by this call ending (a stopped turn, its deadline): it keeps going and lands in the
             # library; angelo_studio_stop asks fal to cancel it.
-            return StudioPending(poll, (lambda: None) if video else (lambda: self.jobs.stop(asset["id"])),
-                                 asset_id=asset["id"], account=choice["connection"])
+            pending = StudioPending(poll, (lambda: None) if video else (lambda: self.jobs.stop(asset["id"])),
+                                    asset_id=asset["id"], account=choice["connection"])
+            return pending
         if name == "angelo_studio_enhance":
             binding = self.enhancer(args)
             cancel, events = threading.Event(), queue.Queue()
@@ -351,6 +380,7 @@ class StudioAgent:
                 "remote_cancellation_guaranteed": False, "note": "The provider may continue processing and billing"}
         source = self.library.checked_file(asset, asset["files"][args.get("output_index", 0)])
         if name == "angelo_studio_import_3d":
+            project_media.verify(self.controller, asset, source)
             return self.import_model(source)
         raise ValueError("Unsupported Media Studio action")
 

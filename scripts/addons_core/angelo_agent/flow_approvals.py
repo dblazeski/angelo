@@ -36,6 +36,11 @@ def step_error(error, short=False):
 def price_text(total, unknown, lines=()):
     """``flow_prices.describe`` for display: the same facts, in the interface language, dated by the oldest price
     row among ``lines`` (the selection's priced steps)."""
+    if value := flow_prices.credits(lines):
+        other = [line for line in lines if not line.get("credit_each")]
+        unknown -= len(lines) - len(other)
+        prefix = price_text(total, unknown, other) + " + " if other else ""
+        return prefix + iface_("≈ {count} Tripo credits", count=value)
     if unknown and not total:
         return iface_("price unknown")
     from .media_disclosure import amount as figure   # A positive sub-cent total keeps its digits, never $0.00.
@@ -48,6 +53,8 @@ def price_text(total, unknown, lines=()):
 def step_cost(line):
     """'≈ $0.0047' for a plan line's generations, or "price unknown"."""
     from .media_disclosure import amount
+    if line.get("credit_each"):
+        return iface_("≈ {count} Tripo credits", count=flow_prices.credits([line]))
     each = line["price_each"]
     return "≈ $" + amount(each * line["count"]) if each is not None else iface_("price unknown")
 
@@ -95,7 +102,8 @@ def run_lines(review, choices=None):
                 iface_("{label} ×{count} · {account} · {cost} · after review, next card", **fields) if state == "LATER" else
                 iface_("{label} ×{count} · {account} · {cost} · left out", **fields))
         text = " · ".join((text, *step_transfer(line)))   # Who receives its images (frames too), as Studio says it.
-        rows.append({"node": line["node"], "state": state, "stop": selection["stops"].get(line["node"], False), "text": text})
+        rows.append({"node": line["node"], "state": state, "stop": selection["stops"].get(line["node"], False),
+                     "review_required": line.get("review_required", False), "text": text})
     return rows, selection
 
 

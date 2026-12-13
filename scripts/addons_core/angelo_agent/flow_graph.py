@@ -186,7 +186,7 @@ def split_key(sheet_asset, node):
                   "slots": node["slots"]})
 
 
-def evaluate(flow, index, *, catalog, captures=None, last_keys=None, splits=None):
+def evaluate(flow, index, *, catalog, captures=None, last_keys=None, splits=None, model_options=None):
     """The current state of every node, from the library alone. Pure; no generation.
 
     Returns ``{node_id: {state, key, outputs, chosen, reason, prompt, references}}``.
@@ -239,7 +239,7 @@ def evaluate(flow, index, *, catalog, captures=None, last_keys=None, splits=None
             if not upstream:
                 result[identity]["setup"] = SETUP_LINK
             continue
-        result[identity] = _evaluate_generator(flow, node, index, cached_catalog, result, last_keys)
+        result[identity] = _evaluate_generator(flow, node, index, cached_catalog, result, last_keys, model_options)
     return result
 
 
@@ -303,7 +303,7 @@ def _refused_by_model(node, prompt, reference_count, catalog, *, mode=None):
     return None
 
 
-def _evaluate_generator(flow, node, index, catalog, states, last_keys):
+def _evaluate_generator(flow, node, index, catalog, states, last_keys, model_options):
     texts, references, waiting, blocked, upstream_setup = _upstream(flow, node, states)
     reference_count = len(inputs_of(flow, node["id"], REFERENCE_INPUT[node["type"]]))
     cat = catalog(node["connection_id"], node["model"]) if node["connection_id"] and node["model"] else None
@@ -325,6 +325,8 @@ def _evaluate_generator(flow, node, index, catalog, states, last_keys):
         return dict(entry, state=BLOCKED, reason=refused, fixed_block=True)
     if waiting:
         return dict(entry, state=WAITING, reason="waits for " + ", ".join(f"'{w}'" for w in waiting), waits=list(waiting))
+    if node["type"] == "GENERATE_3D" and model_options is not None:
+        node = dict(node, options=model_options)
     key = input_key(node, prompt, references)
     ready = index.ready(key)
     entry.update(key=key, outputs=[a["id"] for a in ready], chosen=chosen_output(node, ready))
@@ -443,7 +445,8 @@ def select(run_plan, flow, *, excluded=(), stops=None):
     Returns ``{now, later, excluded, total, unknown_prices, count, later_total, later_unknown, stops}``: a total
     counts known prices only, and its ``unknown`` count says how many steps it leaves out.
     """
-    stops = stops or {}
+    stops = dict(stops or {})
+    stops.update({line["node"]: True for line in run_plan["lines"] if line.get("review_required")})
     generating = [l for l in run_plan["lines"] if l["action"] == "GENERATE"]
     planned = {l["node"] for l in generating}
     left_out = set()

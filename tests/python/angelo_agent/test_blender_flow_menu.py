@@ -244,7 +244,7 @@ def check_menu(name, path, rows_expected):
     rows = [row["value"] for row in flow_menu._open["rows"] if row["kind"] == "row"]
     checks[name + "_lists_the_registry_rows"] = rows == [row["value"] for row in rows_expected if row["kind"] == "row"]
     checks[name + "_draws_its_card_panel"] = panel is not None and apart(panel, rgb(card_kit.CARD)) <= 12
-    checks[name + "_is_at_least_320_wide"] = w >= flow_menu.MIN_WIDTH * scale - 1
+    checks[name + "_is_at_least_320_wide"] = state["measured"][name]["width"] >= flow_menu.MIN_WIDTH * scale - 1
     # Calibrated offscreen (paint_check, 1.0.5): a tile is 0.35-0.6 teal-tinted; a row without a glyph has none.
     checks[name + "_draws_a_tile_only_where_a_glyph_is"] = bool(tiles) and min(tiles) > 0.2 and all(
         b < 0.02 for b in bare) and all(0.03 < p < 0.2 for p in plus)

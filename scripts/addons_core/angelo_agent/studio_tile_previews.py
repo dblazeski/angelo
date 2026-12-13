@@ -33,6 +33,12 @@ NO_PIXELS = n_("This picture has no pixels Angelo can read")
 UNREADABLE = n_("Angelo can't read this picture")
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    store: object
+    path: str
+
+
 @dataclass
 class Preview:
     texture: object
@@ -145,7 +151,8 @@ class Previews:
 
     def texture(self, path):
         """Draw-safe: the ready Preview for ``path``, or None (it is queued; nothing is read here)."""
-        path = str(path)
+        if not isinstance(path, Snapshot):
+            path = str(path)
         found = self._ready.get(path)
         if found is not None:
             self._ready.move_to_end(path)
@@ -167,7 +174,8 @@ class Previews:
             path = self._queue.popleft()
             self._queued.discard(path)
             try:
-                pixels, width, height = self._decode(path)
+                source = path.store.checked_path({"path": path.path}) if isinstance(path, Snapshot) else path
+                pixels, width, height = self._decode(str(source))
                 self._keep(path, Preview(self._upload(pixels, width, height), width, height))
                 ready = True
             except (OSError, RuntimeError, ValueError, TypeError):

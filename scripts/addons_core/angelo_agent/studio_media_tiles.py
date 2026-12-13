@@ -19,7 +19,7 @@ GAP = 8
 _shader = None
 
 
-def _picture(path, rect):
+def _picture(path, rect, *, fit="cover"):
     """The prepared picture at ``path`` cropped to fill ``rect`` (a tile is a frame, not an inspector); False while
     it is being prepared or when it can't be shown."""
     global _shader
@@ -33,7 +33,10 @@ def _picture(path, rect):
     if _shader is None:
         _shader = gpu.shader.from_builtin('IMAGE')   # Stored values: what the screen shows.
     x, y, w, h = rect
-    # Fill the tile: crop the longer side of the picture around its centre.
+    if fit == "contain":
+        scale = min(w / found.width, h / found.height)
+        x, y = x + (w - found.width * scale) / 2, y + (h - found.height * scale) / 2
+        w, h = found.width * scale, found.height * scale
     scale = max(w / found.width, h / found.height)
     u, v = min(1.0, w / (found.width * scale)), min(1.0, h / (found.height * scale))
     u0, v0 = (1 - u) / 2, (1 - v) / 2

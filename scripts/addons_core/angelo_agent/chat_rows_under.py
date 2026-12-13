@@ -90,14 +90,14 @@ def _view():
 def height(message, role, identity, expanded, width, size, line_height, state):
     """``(message, extra height)``: the row's message with what its under-parts need, and their height."""
     from . import chat_cards, learn_rows
-    from .studio_chat import has_preview
+    from .studio_chat import has_preview, standalone
     view = _view()
     extra = 196 if has_preview(message) else 0
     card_height = chat_cards.attached_height(message, width - 32, view._flow_wrap, line_height, state)
     if card_height:  # A Generation Flow run or a background job, below its row.
         message = dict(message, _flow_card=card_height)
         extra += card_height + 12
-    if extra:  # A row with its own card or picture is never folded away (group_blocks).
+    if extra or standalone(message):  # Keep each generation visible even when no picture is available.
         message = dict(message, _attached=True)
     payload = line(message, width, size) if role == "activity" else None
     if payload is not None:

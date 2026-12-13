@@ -213,6 +213,8 @@ def from_template(template_id, space=None, window=None):
     """
     flow, unresolved = flow_templates.instantiate(template_id, template_entries())
     tree = bpy.data.node_groups.new(flow_templates.template(template_id)["title"], flow_nodes.TREE)
+    if template_id == flow_templates.GEMINI_TRIPO:
+        tree[flow_templates.TEMPLATE_KEY] = template_id
     try:
         flow_tree.flow_id(tree)
         flow_tree.write_flow(tree, flow)

@@ -26,7 +26,7 @@ STEP_OF = {wv.FILL: 0, wv.SHEET: 0, wv.REVIEW: 1, wv.PARTS: 2, wv.PLACE: 3}
 STATUS = {wv.DONE: n_("Done"), wv.MAKING: n_("Making"), wv.WAITING: n_("Waiting"), wv.FAILED: n_("Failed"),
           wv.OFF: n_("Off")}
 INPUT_KEY = "workflow_text"
-TEMPLATE_KEY = "angelo_template"
+TEMPLATE_KEY = flow_templates.TEMPLATE_KEY
 SKIP_KEY = "angelo_template_skip"
 
 

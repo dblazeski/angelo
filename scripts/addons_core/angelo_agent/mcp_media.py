@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import grant_guard as _grant_guard  # noqa: E402
-from . import connection_access, fal_video, managed_policy, mcp_media_args as mma, mcp_sessions
+from . import connection_access, fal_video, managed_policy, mcp_media_args as mma, mcp_sessions, project_media
 from .fal_video import MonitoringPaused, TIMEOUT_SECONDS, _load_all, _write, load_video, publish_images
 from .mcp_client import McpClient, McpError
 from .provider_registry import GENAI, spec_for
@@ -343,12 +343,12 @@ def _poll_task(client, tools, service, kind, provider_name, tid, endpoint_id, mo
             return _save_output(kind, final, directory, transport, tid)
         ev = {"status": "generating"}
         if prog is not None:
-            ev["progress"] = max(5, min(95, prog))
+            ev["progress"] = prog
         emit(ev)
 
 
 def generate(binding, kind, model, prompt, options, references, directory, emit, cancel,
-             transport=request_bytes, *, mcp_transport=None, poll_interval=POLL_SECONDS, timeout=TIMEOUT_SECONDS):
+             transport=request_bytes, *, mcp_transport=None, poll_interval=POLL_SECONDS, timeout=TIMEOUT_SECONDS, check=None):
     """Execute ONE confirmed Media Studio generation over an authenticated provider MCP connection."""
     if (refusal := connection_access.personal_refusal_now(GENAI)) is not None:
         raise GenerationError(str(refusal))
@@ -359,6 +359,10 @@ def generate(binding, kind, model, prompt, options, references, directory, emit,
     spec = spec_for(binding.mode)
     service = binding.service
     client = McpClient(spec["mcp_url"], spec["mcp_hosts"], binding._tokens, transport=mcp_transport)
+    if kind == "3D" and options == project_media.DETAILED:
+        from . import tripo_mcp
+        return tripo_mcp.generate(client, binding, model, prompt, references, directory, emit, cancel,
+                                  transport, poll_interval, timeout, check)
     tools = mcp_sessions.tools_for(binding.connection_id)
     if not tools:
         client.initialize()
@@ -408,7 +412,7 @@ def generate(binding, kind, model, prompt, options, references, directory, emit,
         "status_tool": status_tool["name"], "result_tool": result_tool["name"] if result_tool else "",
         "team_id": scope[0], "project_id": scope[1],
     }
-    emit({"mcp_task": handle_record, "task_id": tid, "status": "queued", "progress": 5})
+    emit({"mcp_task": handle_record, "task_id": tid, "status": "queued"})
 
     if needs_meshy_refine:
         if not _is_complete_payload(result, kind):
@@ -443,6 +447,9 @@ def follow(binding, task_record, directory, emit, cancel, transport=request_byte
     spec = spec_for(binding.mode)
     client = McpClient(spec["mcp_url"], spec["mcp_hosts"], binding._tokens, transport=mcp_transport)
     tools = mcp_sessions.tools_for(binding.connection_id) or (client.initialize(), client.list_tools())[1]
+    if "settings" in task_record:
+        from . import tripo_mcp
+        return tripo_mcp.follow(client, tools, binding, task_record, directory, emit, cancel, transport, poll_interval, timeout)
     s_name, r_name = task_record.get("status_tool"), task_record.get("result_tool")
     status_tool = _tool_named(tools, s_name) or mma.select_tool(tools, binding.service, "status")
     result_tool = _tool_named(tools, r_name) or mma.select_tool(tools, binding.service, "result")
@@ -456,7 +463,6 @@ def follow(binding, task_record, directory, emit, cancel, transport=request_byte
         task_record["task_id"], task_record.get("endpoint_id") or "", "", status_tool, result_tool,
         directory, emit, cancel, transport, poll_interval, timeout, scope=scope,
     )
-
 
 def list_scenario_models(binding, *, project_id="", mcp_transport=None):
     """List Scenario Studio private LoRA and public image models over Scenario's MCP connection."""

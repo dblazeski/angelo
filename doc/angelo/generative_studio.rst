@@ -553,6 +553,21 @@ rather than rescanning the entire library on every UI tick.
 Stop/disconnect cancels local monitoring; durable assets/task receipts survive.
 It never silently retries a paid request or auto-imports a generated model.
 
+The catalog reports the free generation slots. The chat agent is instructed to
+submit independent calls together within that capacity and provider limits.
+Each still has its own approval. Dependencies and review stops still wait.
+
+For a completed 3D job a background Angelo renders two opposite views of the
+downloaded GLB. Only one model renders at a time. Studio returns the pictures
+to the chat agent for a visual check against the prompt and references. A flow
+lists the models and Gemini references to inspect through ``angelo_studio_asset``. Chat keeps each
+generation visible with its media type, subject, progress when available, and the preview pictures
+from that chat. The agent reports
+visible issues per model and identifies missing visual evidence. A ready file
+or a generation receipt alone does not establish visual quality. A preview
+failure keeps the paid output. Manual Studio jobs have no chat agent to judge
+the views.
+
 The agent is instructed to discover capabilities, ask which account to bill when
 ambiguous, use these tools instead of sending users to Studio/Properties, make video
 with a catalog video model (its duration and audio in ``options``, ``frames`` or
@@ -767,7 +782,7 @@ Generation and library
 ----------------------
 
 Image endpoints: OpenAI Images generations/edits (Flare/Sunburst), Gemini
-Interactions (Nano Banana 2.1/2/Pro), and Seedream 5.0 Pro. 3D: Tripo v3 P2, H3.5 Preview and H3.1,
+Interactions (Nano Banana 2.1/2/Pro/3), and Seedream 5.0 Pro. 3D: Tripo v3 P2, H3.5 Preview and H3.1,
 Meshy 7/7.1, and on the fal connection TRELLIS 2 and Hunyuan 3D v3.6 (`fal's 3D models`_). Tripo H3.1 uses the documented v3 wire ID ``v3.1-20260211``;
 ``tripo-v3.1`` was a legacy/v2 alias, not the new endpoint's model identifier.
 Tripo H3.5 Preview sends ``v3.5-20261108`` for text or one image, with up to 2,000,000 triangles at standard quality.
@@ -775,25 +790,77 @@ Controls are capability-scoped: OpenAI quality/background/custom size, Gemini
 aspect/resolution, and 3D triangle target/polycount/textures. Unsupported controls
 are not sent as invented flags. No prices are fabricated.
 
+**Working folder 3D settings.** In the working folder's root ``AGENTS.md``, use one fenced JSON block exactly
+as below. This is the supported combination for both previews and production.
+
+.. code-block:: text
+
+   ```angelo-3d
+   {
+     "provider": "tripo_api",
+     "model": "v3.5-20261108",
+     "geometry_quality": "detailed",
+     "texture": true,
+     "texture_quality": "detailed",
+     "pbr": true,
+     "face_limit": null
+   }
+   ```
+
+To require image-to-3D, add both ``"reference_model": "gemini-nano-banana-3"`` and
+``"image_background": "transparent"`` to the same object. Chat and its flows request
+transparent PNGs from the Gemini Images API for this project. Run independent images together.
+Angelo checks for transparent and visible pixels before visual review. Check the full
+subject, edges and background against the prompt. Reject painted checkerboards.
+Use ``"background": "transparent"`` in each image step of a custom flow. The Gemini to Tripo 3D
+flow sets this option. Run the image steps first. Inspect each finished image against its prompt. Call
+``angelo_studio_asset`` with its ``asset_id`` and a ``review`` object containing the returned ``preview_id``,
+a ``verdict`` of ``PASS``, ``ISSUE`` or ``UNCHECKED``, and the visible ``evidence``. Only a passing image
+from this chat can start the 3D step. Angelo checks its SHA-256 again before upload.
+The `Tripo image endpoint <https://developers.tripo3d.ai/en/docs/generation-image-to-model/standard>`_
+receives the image alone. Angelo shows the agent the original prompt, reference and two rendered views.
+Record a second verdict the same way before import, export or reuse. These verdicts are the chat
+model's assessments. Missing pictures leave the result unchecked. Each paid step keeps its approval.
+
+After **Review rules** and **Use**, omit ``polycount`` in chat and flow steps. Null directs Angelo to omit
+``face_limit`` from the provider request. Tripo chooses the face count, up to five million, with detailed
+geometry and detailed textures. The `H3.5 model page <https://developers.tripo3d.ai/en/models/v3-5>`_ lists
+$0.50 with detailed textures plus $0.15 for detailed geometry. The chat catalog and approval show the combined
+API estimate for text or one image. The same service ID covers Tripo Studio MCP. Its separate estimate is
+70 subscription credits (30 for H3.5, 15 for detailed geometry, 20 for 4K textures and 5 for PBR).
+Tripo applies account entitlements and export quotas. A verified connection and a matching tool schema
+do not establish the account's remaining credits or guarantee 4K access.
+A pending, declined, malformed or stale policy prevents 3D generation, including
+in Approve all. No file can authorize a charge or grant access.
+
+The chat's Studio tools and chat-run Generation Flows check the selected account and model. A Studio
+3D import, export or flow reuse requires matching request settings, account, task and GLB SHA-256. A GLB
+attached to chat or brought in from a folder or team library must also match a Studio receipt by SHA-256. This records
+what Angelo sent and which file it received. It does not certify a minimum face count or texture resolution.
+Standalone Media Studio, manual flow runs, photo drop and viewport tools have no attached chat folder and
+keep their own settings. A script outside these tools does not produce a Studio receipt.
+
 Gemini image models, in catalog order: Nano Banana 2.1
-(``gemini-nano-banana-2.1``, the default, which Google recommends for new
-projects), Nano Banana 2 (``gemini-3.1-flash-image``) and Nano Banana Pro
-(``gemini-3-pro-image``). A model is usable only when the key's model listing
+(``gemini-nano-banana-2.1``, the default), Nano Banana 2 (``gemini-3.1-flash-image``),
+Nano Banana Pro (``gemini-3-pro-image``) and Nano Banana 3 (``gemini-nano-banana-3``). A model is usable only when the key's model listing
 includes it, so a key without 2.1 keeps Nano Banana 2 as its default.
 ``GEMINI_IMAGE_CONTROLS`` in ``provider_registry.py`` records each model's
 documented values. 2.1 offers 1K/2K/4K; 2 also offers 512. Both support 1:1,
 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9 and 21:9, plus the panoramic 1:4, 4:1,
 1:8 and 8:1. Pro offers 1K/2K/4K without the panoramic ratios.
+`Nano Banana 3 <https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3>`__
+supports the 2.1 ratios and up to 8K.
 Studio and the chat tool offer the subset 1:1, 16:9, 9:16, 4:3, 3:4 at
 1K/2K/4K. That subset is valid for every model, and validation refuses a value
 outside the chosen model's list before any upload or billing.
 
 Gemini generation is ``POST /v1beta/interactions`` with ``store: false`` and
 ``response_format: {type: image, mime_type: image/jpeg, aspect_ratio,
-image_size}``. The API reference's ``ImageResponseFormat`` lists ``image/jpeg``
-as the only output type. The guide's examples also show ``image/png``, but the
-live API rejects it with HTTP 400 for ``gemini-3.1-flash-image``. Every Gemini
-image model therefore requests JPEG. The provider's JPEG bytes are kept as they
+image_size}`` by default. For
+`transparent Nano Banana 3 images <https://ai.google.dev/gemini-api/docs/image-generation#generate-transparent-asset>`__
+the request sets ``background: transparent`` and ``mime_type: image/png``.
+Other models retain JPEG. The live API rejects PNG with HTTP 400 for
+``gemini-3.1-flash-image``. The provider's JPEG bytes are kept as they
 are and saved as ``image-N.jpg``: no lossy re-encode, no larger PNG copy.
 Thumbnails, previews, Use as reference, Import and Export already accept JPEG,
 and exports keep the ``.jpg`` extension. The image is read from the

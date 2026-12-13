@@ -76,8 +76,9 @@ def message(name, args, account="", usage_route=None, *, provider_mode=None, is_
                 and not sends_prompt(args["model"], args.get("references", []))):
             body += "\n" + iface_("Only the image is sent: this model takes no prompt with an image.")
         is_fal_video = bool(mode and kind == "VIDEO" and SPECS[mode]["provider"] == "FAL")
-        return {"title": iface_("Generate media with API credits"), "body": body,
-            "warning": " ".join((media_disclosure.billing(mode, team), iface_("Nothing is inserted into the scene automatically."),
+        mcp = (provider_mode or (usage_route and usage_route[0])) == "tripo_mcp"
+        return {"title": iface_("Generate media") if mcp else iface_("Generate media with API credits"), "body": body,
+            "warning": " ".join((media_disclosure.billing(mode, team, mcp=mcp), iface_("Nothing is inserted into the scene automatically."),
                                  iface_(AGENT_FAL_STOP if is_fal_video else ONCE_SENT),
                                  iface_("No automatic retries.")))}
     if action == "enhance":

@@ -88,6 +88,12 @@ def _textured(textured, untextured):
     return lambda options, references: textured if options.get("texture", True) else untextured
 
 
+def _tripo_h35(options, references):
+    if options.get("geometry_quality") == "detailed":
+        return 0.65   # Detailed textures ($0.50) and detailed geometry ($0.15).
+    return 0.40 if options.get("texture", True) else 0.30
+
+
 def _seedream_direct(model):
     """Direct BytePlus Seedream USD estimate from actual requested dimensions and reference count."""
     def estimate(options, references):
@@ -115,6 +121,9 @@ def _seedream_direct(model):
 PRICES = {
     ("openai_images_api", "gpt-image-2.5-flare"): {"estimate": _openai, "source": OPENAI},
     ("openai_images_api", "gpt-image-2.5-sunburst"): {"estimate": _openai, "source": OPENAI},
+    ("gemini_images_api", "gemini-nano-banana-3"): {
+        "estimate": _by_resolution({"1K": 0.0336, "2K": 0.0504, "4K": 0.113, "8K": 0.3402}),
+        "source": "https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3#pricing", "as_of": "2026-12-12"},
     ("gemini_images_api", "gemini-3.1-flash-image"): {
         "estimate": _by_resolution({"512": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151}), "source": GEMINI},
     ("gemini_images_api", "gemini-3-pro-image"): {
@@ -126,7 +135,7 @@ PRICES = {
     ("seedream_api", "dola-seedream-5-0-flash-260915"): {
         "estimate": _seedream_direct("dola-seedream-5-0-flash-260915"), "source": SEEDREAM, "as_of": BYTEPLUS_AS_OF},
     ("tripo_api", "P2-20260801"): {"estimate": _textured(1.10, 1.00), "source": TRIPO},
-    ("tripo_api", "v3.5-20261108"): {"estimate": _textured(0.40, 0.30), "source": TRIPO, "as_of": "2026-12-12"},
+    ("tripo_api", "v3.5-20261108"): {"estimate": _tripo_h35, "source": "https://developers.tripo3d.ai/en/models/v3-5", "as_of": "2026-12-12"},
     ("tripo_api", "v3.1-20260211"): {
         "estimate": lambda options, references: ((0.30 if options.get("texture", True) else 0.20) if references
                                                  else (0.20 if options.get("texture", True) else 0.10)),
@@ -313,6 +322,9 @@ PRICES.update(_fal_image_prices())
 
 def _catalog_price(service, model, options):
     from . import model_catalog_feed
+    if service == "tripo_api" and model == "v3.5-20261108" and (options or {}).get("geometry_quality") == "detailed":
+        # The feed's resolution-only price cannot represent both detailed add-ons.
+        return None, None
     active = model_catalog_feed.active_catalog()
     if active is None:
         return None, None
@@ -354,14 +366,13 @@ def rate(mode, model, resolution="", audio=False, references=0):
                                                                          references)
 
 
-def as_of(mode, model):
+def as_of(mode, model, options=None):
     """The date of the row that prices ``model`` (``AS_OF`` for the image and 3D table)."""
     from .provider_registry import service_mode
     service = service_mode(mode)
-    from . import model_catalog_feed
-    active = model_catalog_feed.active_catalog()
-    if active is not None and active.model(service, model) is not None and active.as_of:
-        return active.as_of
+    _, date = _catalog_price(service, model, options or {})
+    if date:
+        return date
     return PRICES.get((service, model), {}).get("as_of", AS_OF)
 
 
@@ -398,8 +409,16 @@ def prices_as_of(lines):
     return min(dates, default=AS_OF)
 
 
-def describe(total, unknown, date=AS_OF):
+def credits(lines):
+    return sum(line.get("credit_each", 0) * line["count"] for line in lines if line.get("credit_each"))
+
+
+def describe(total, unknown, date=AS_OF, lines=()):
     """'≈ $1.09', 'at least ≈ $0.52' or 'price unknown', with the table date."""
+    if value := credits(lines):
+        unknown -= sum(1 for line in lines if line.get("credit_each"))
+        other = describe(total, unknown, date) + " + " if total or unknown else ""
+        return other + f"≈ {value} Tripo credits"
     if unknown and not total:
         return "price unknown"
     from .media_disclosure import amount

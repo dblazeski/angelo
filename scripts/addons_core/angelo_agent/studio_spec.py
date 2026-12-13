@@ -39,8 +39,12 @@ STUDIO_TOOLS = [
         "limit": {"type": "integer", "minimum": 1, "maximum": 50},
         "offset": {"type": "integer", "minimum": 0, "maximum": 10000}}, readonly=True),
     tool("asset", "Inspect asset status, progress, outputs & optional preview (never auto-resubmit paid jobs).", {
-        "asset_id": ID, "preview": {"type": "boolean"}}, ["asset_id"], readonly=True),
-    tool("generate", "Generate image/3D/video with EXACT catalog connection_id/model after individual API billing approval (incl. Auto). Refs: attached/library IDs or public HTTPS URLs. Host monitors; no auto scene import or paid retry. Textured Meshy text-to-3D: 2 billable stages. Video: catalog options, frames [first,last] or refs, billed/s, kept in library if stopped.", {
+        "asset_id": ID, "preview": {"type": "boolean"},
+        "review": {"type": "object", "properties": {
+            "preview_id": ID, "verdict": {"type": "string", "enum": ["PASS", "ISSUE", "UNCHECKED"]},
+            "evidence": {"type": "string", "minLength": 1, "maxLength": 500}},
+            "required": ["preview_id", "verdict", "evidence"], "additionalProperties": False}}, ["asset_id"], readonly=True),
+    tool("generate", "Generate image/3D/video with EXACT catalog connection_id/model after individual API billing approval (incl. Auto). Submit independent calls together within catalog and provider limits. Visually check each 3D result. Refs: attached/library IDs or public HTTPS URLs. Host monitors; no auto scene import or paid retry. Textured Meshy text-to-3D: 2 billable stages. Video: catalog options, frames [first,last] or refs, billed/s, kept in library if stopped.", {
         "connection_id": ID, "model": {"type": "string", "minLength": 1, "maxLength": 128},
         "prompt": TEXT, "options": OPTIONS, "references": {"type": "array", "items": REFERENCE, "maxItems": 4},
         "frames": {"type": "array", "items": REFERENCE, "maxItems": 2},
