@@ -129,7 +129,7 @@ def _project_plan(controller, run_plan, states, *, tree=None):
         if choice.get("mcp"):
             from . import mcp_sessions, tripo_mcp
             if line["action"] == "GENERATE":
-                tripo_mcp.require_tools(mcp_sessions.tools_for(connection), line["approval"]["references"])
+                tripo_mcp.require_tools(mcp_sessions.cached_tools(connection), line["approval"]["references"])
             line["credit_each"] = project_media.MCP_CREDITS
             line["price_each"] = None
         else:

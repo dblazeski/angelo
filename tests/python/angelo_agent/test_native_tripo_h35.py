@@ -573,7 +573,7 @@ class ProjectTests(unittest.TestCase):
                                       events.append, threading.Event(), transport=self.transport, mcp_transport=rpc,
                                       poll_interval=0, check=lambda: folder_rules.policy(self.chat))
 
-        with mock.patch.object(mcp_sessions, "tools_for", return_value=tools):
+        with mock.patch.object(mcp_sessions, "cached_tools", return_value=tools):
             row, = self.agent.execute("angelo_studio_catalog", {})["models"]
             self.assertEqual(row["credit_estimates"]["one_image_textured"], 70)
             self.assertNotIn("usd_estimates", row)

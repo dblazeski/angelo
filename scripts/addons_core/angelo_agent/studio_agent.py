@@ -201,7 +201,7 @@ class StudioAgent:
         validate_generation(choice["mode"], choice["id"], args["prompt"], options, references)
         if choice.get("mcp") and options == project_media.DETAILED:
             from . import mcp_sessions, tripo_mcp
-            tripo_mcp.require_tools(mcp_sessions.tools_for(choice["connection"]), references)
+            tripo_mcp.require_tools(mcp_sessions.cached_tools(choice["connection"]), references)
         return choice, binding, options, references
 
     def usage_details(self, name, args):
